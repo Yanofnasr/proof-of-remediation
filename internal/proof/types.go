@@ -41,12 +41,13 @@ type Container struct {
 	Digest string `json:"digest"`
 }
 type Result struct {
-	Advisory   string    `json:"advisory"`
-	ClusterUID string    `json:"clusterUID"`
-	Namespace  string    `json:"namespace"`
-	StartedAt  time.Time `json:"startedAt,omitzero"`
-	ObservedAt time.Time `json:"observedAt,omitzero"`
-	ValidUntil time.Time `json:"validUntil,omitzero"`
-	State      string    `json:"state"` // open, closed, unknown
-	Reasons    []string  `json:"reasons"`
+	Deployments []string  `json:"deployments"`
+	Advisory    string    `json:"advisory"`
+	ClusterUID  string    `json:"clusterUID"`
+	Namespace   string    `json:"namespace"`
+	StartedAt   time.Time `json:"startedAt,omitzero"`
+	ObservedAt  time.Time `json:"observedAt,omitzero"`
+	ValidUntil  time.Time `json:"validUntil,omitzero"`
+	State       string    `json:"state"` // open, closed, unknown
+	Reasons     []string  `json:"reasons"`
 }

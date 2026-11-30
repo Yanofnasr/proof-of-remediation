@@ -124,6 +124,7 @@ func Evaluate(p Policy, s Snapshot, boms map[string][]byte, now time.Time) (Resu
 		return Result{}, fmt.Errorf("invalid decision policy state %q", result.State)
 	}
 	result.Advisory, result.ClusterUID, result.Namespace = p.Advisory, p.ClusterUID, p.Namespace
+	result.Deployments = p.Deployments
 	if intervalValid {
 		result.StartedAt = s.StartedAt
 		result.ObservedAt = s.ObservedAt

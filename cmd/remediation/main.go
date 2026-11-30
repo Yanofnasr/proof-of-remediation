@@ -23,6 +23,8 @@ import (
 	kjson "sigs.k8s.io/json"
 )
 
+const maxEnvelopeBytes = 16 << 20
+
 const usage = `Usage: remediation <command> [flags]
 
   keygen   Generate a local signing key pair
@@ -118,7 +120,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		return err
 	}
 	if cmd == "verify" {
-		data, err := readLimited(bundlePath, 16<<20)
+		data, err := readLimited(bundlePath, maxEnvelopeBytes)
 		if err != nil {
 			return err
 		}
@@ -213,6 +215,9 @@ func signTo(s proof.Snapshot, key []byte, path string) error {
 	data, err := attest.Sign(s, key)
 	if err != nil {
 		return err
+	}
+	if len(data) > maxEnvelopeBytes {
+		return fmt.Errorf("signed evidence exceeds %d bytes", maxEnvelopeBytes)
 	}
 	return publish(path, data, 0600)
 }

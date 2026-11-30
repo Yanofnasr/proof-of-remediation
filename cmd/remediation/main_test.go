@@ -92,7 +92,7 @@ func TestOfflineCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		var result proof.Result
-		if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.State != want {
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.State != want || len(result.Deployments) != 1 || result.Deployments[0] != "worker" {
 			t.Fatal(out.String(), err)
 		}
 	}
@@ -162,5 +162,20 @@ func TestWatchReportsLossOfClusterIdentity(t *testing.T) {
 	}
 	if _, err := attest.Verify(data, pub); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOversizedObservationCannotPublishUnverifiableEvidence(t *testing.T) {
+	key, _, err := attest.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := proof.Snapshot{Workloads: []proof.Workload{{Gaps: []string{strings.Repeat("x", maxEnvelopeBytes*3/4)}}}}
+	path := filepath.Join(t.TempDir(), "evidence")
+	if err := signTo(s, key, path); err == nil {
+		t.Fatal("oversized envelope published")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no publication, got %v", err)
 	}
 }
