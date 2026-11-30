@@ -1,20 +1,29 @@
-// The demo service reads its installed template package at startup.
+// The fixture reports package metadata and idles until Kubernetes terminates it.
 package main
 
 import (
-	"fmt"
+	"context"
+	"encoding/json"
 	"log"
-	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 func main() {
-	template, err := os.ReadFile("/app/node_modules/receipt-template/receipt.txt")
+	if len(os.Args) != 2 {
+		log.Fatal("expected a package.json path")
+	}
+	data, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		log.Fatal(err)
 	}
-	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, string(template))
-	})
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	var pkg struct{ Name, Version string }
+	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Name == "" || pkg.Version == "" {
+		log.Fatal("invalid package metadata")
+	}
+	log.Printf("installed %s@%s", pkg.Name, pkg.Version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
 }

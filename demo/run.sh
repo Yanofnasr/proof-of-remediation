@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
 cli=${1:-"$root/bin/remediation"}
-for tool in kind kubectl docker go jq syft python3 sha256sum; do
+for tool in kind kubectl docker go jq syft python3 sha256sum curl; do
   command -v "$tool" >/dev/null || { echo "Missing executable: $tool" >&2; exit 1; }
 done
 [[ -x "$cli" ]] || { echo "Build the CLI with make build first." >&2; exit 1; }
@@ -43,6 +43,13 @@ fi
 output=$(cd "$output" && pwd)
 echo "Evidence directory: $output"
 mkdir "$output/sboms"
+sources="$output/npm-releases.json"
+cp "$root/demo/npm-releases.json" "$sources"
+for role in affected fixed; do
+  url=$(jq -er --arg role "$role" '.releases[$role].tarball' "$sources")
+  curl --fail --silent --show-error --proto '=https' --retry 2 --max-time 60 --max-filesize 2097152 \
+    --output "$work/$role.tgz" "$url"
+done
 existing=$(kind get clusters)
 if grep -Fxq "$cluster" <<<"$existing"; then echo "Cluster name already exists" >&2; exit 1; fi
 created=true
@@ -50,8 +57,8 @@ kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 120s \
   --image kindest/node:v1.35.0@sha256:4613778f3cfcd10e615029370f5786704559103cf27bef934597ba562b269661
 node="$cluster-control-plane"
 k() { kubectl --context "$context" "$@"; }
-ns() { k --namespace receipts "$@"; }
-k create namespace receipts
+ns() { k --namespace remediation-demo "$@"; }
+k create namespace remediation-demo
 k apply -f "$root/demo/access.yaml"
 
 # Replace administrator credentials with a short-lived, read-only identity.
@@ -64,28 +71,31 @@ arch=$(k get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
   -o "$work/service" "$root/demo/fixture/main.go"
 declare -A image_digest sbom_digest
-for version in 1.0.0 1.1.0; do
+package=$(jq -er '"pkg:npm/" + .name' "$sources")
+for role in affected fixed; do
+  version=$(jq -er --arg role "$role" '.releases[$role].version' "$sources")
   archive="$work/service-$version.tar"
-  image_digest[$version]=$(python3 "$root/demo/fixture/image.py" "$work/service" "$arch" "$version" "$archive")
+  image_digest[$role]=$(python3 "$root/demo/fixture/image.py" "$work/service" "$arch" \
+    "$sources" "$role" "$work/$role.tgz" "$archive")
   SYFT_CHECK_FOR_APP_UPDATE=false syft -q scan "oci-archive:$archive" -o "cyclonedx-json=$work/bom"
-  jq -e --arg v "$version" 'any(.components[]; .purl == ("pkg:npm/receipt-template@" + $v) and .version == $v)' \
+  jq -e --arg v "$version" --arg p "$package" 'any(.components[]; .purl == ($p + "@" + $v) and .version == $v)' \
     "$work/bom" >/dev/null
   hash=$(sha256sum "$work/bom" | cut -d' ' -f1)
-  sbom_digest[$version]="sha256:$hash"
+  sbom_digest[$role]="sha256:$hash"
   mv "$work/bom" "$output/sboms/$hash.json"
   docker exec -i "$node" ctr -n k8s.io images import - <"$archive"
   docker exec "$node" ctr -n k8s.io images tag "example.invalid/remediation/service:$version" \
-    "example.invalid/remediation/service@${image_digest[$version]}"
+    "example.invalid/remediation/service@${image_digest[$role]}"
 done
 uid=$(k get namespace kube-system -o jsonpath='{.metadata.uid}')
-jq -n --arg uid "$uid" --arg old "${image_digest[1.0.0]}" --arg fixed "${image_digest[1.1.0]}" \
-  --arg oldBom "${sbom_digest[1.0.0]}" --arg fixedBom "${sbom_digest[1.1.0]}" '{
-    advisory:"DEMO-001", clusterUID:$uid, namespace:"receipts", deployments:["api","scheduler","worker"],
-    package:"pkg:npm/receipt-template", affectedVersion:"1.0.0", fixedVersion:"1.1.0", maxAgeSeconds:900,
+jq --arg uid "$uid" --arg p "$package" --arg old "${image_digest[affected]}" --arg fixed "${image_digest[fixed]}" \
+  --arg oldBom "${sbom_digest[affected]}" --arg fixedBom "${sbom_digest[fixed]}" '{
+    advisory:.advisory, clusterUID:$uid, namespace:"remediation-demo", deployments:["api","scheduler","worker"],
+    package:$p, affectedVersion:.releases.affected.version, fixedVersion:.releases.fixed.version, maxAgeSeconds:900,
     artifacts:{($old):$oldBom,($fixed):$fixedBom}
-  }' >"$output/policy.json"
-old_image="example.invalid/remediation/service@${image_digest[1.0.0]}"
-fixed_image="example.invalid/remediation/service@${image_digest[1.1.0]}"
+  }' "$sources" >"$output/policy.json"
+old_image="example.invalid/remediation/service@${image_digest[affected]}"
+fixed_image="example.invalid/remediation/service@${image_digest[fixed]}"
 for workload in api scheduler worker; do
   image=$fixed_image
   replicas=1
@@ -95,8 +105,7 @@ for workload in api scheduler worker; do
     jq '.spec.template.spec |= (.automountServiceAccountToken=false |
       .securityContext={runAsNonRoot:true,seccompProfile:{type:"RuntimeDefault"}} |
       .containers[0] |= (.name="service" | .imagePullPolicy="Never" |
-        .securityContext={allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}} |
-        .readinessProbe={httpGet:{path:"/",port:8080},periodSeconds:1}))' | ns create -f -
+        .securityContext={allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}}))' | ns create -f -
 done
 settle() {
   ns rollout status "deployment/$1" --timeout=120s

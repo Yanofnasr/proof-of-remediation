@@ -1,0 +1,17 @@
+{
+  "advisory": "CVE-2026-126187",
+  "advisoryURL": "https://github.com/react/react/security/advisories/GHSA-xqc2-xf4c-x3h3",
+  "name": "react-server-dom-webpack",
+  "releases": {
+    "affected": {
+      "version": "19.2.8",
+      "tarball": "https://registry.npmjs.org/react-server-dom-webpack/-/react-server-dom-webpack-19.2.8.tgz",
+      "integrity": "sha512-rFO1VJZ+cH9ZH6hGy9+qmIsmZHZpCMKJZXhWHqT71UnSfg+w+W+gwrwp58MVzMqdFquG8GF1c6C8q0OGphkEdg=="
+    },
+    "fixed": {
+      "version": "19.2.9",
+      "tarball": "https://registry.npmjs.org/react-server-dom-webpack/-/react-server-dom-webpack-19.2.9.tgz",
+      "integrity": "sha512-7vhLc+COcttZsIsZa5qbT4Qn3Flp2fCadhuGRKpwE3ahmbu21hOnPFKwziNHZj8Fqtfcbs7pTJV69QA5GcUpbw=="
+    }
+  }
+}
