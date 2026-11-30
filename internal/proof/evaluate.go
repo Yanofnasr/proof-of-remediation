@@ -157,7 +157,7 @@ func observations(p Policy, workloads []Workload, boms map[string][]byte) ([]str
 		for _, gap := range w.Gaps {
 			gaps = append(gaps, path+": "+gap)
 		}
-		if w.Desired <= 0 || len(w.Pods) != w.Desired {
+		if w.UID != "" && (w.Desired <= 0 || len(w.Pods) != w.Desired) {
 			gaps = append(gaps, fmt.Sprintf("%s: observed %d pods for %d desired replicas", path, len(w.Pods), w.Desired))
 		}
 		for _, pod := range w.Pods {

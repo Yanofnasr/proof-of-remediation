@@ -185,3 +185,12 @@ func TestDecisionScopeAndTimes(t *testing.T) {
 		t.Fatalf("invalid interval reported: %+v, %v", r, err)
 	}
 }
+
+func TestUnreadableDeploymentDoesNotReportZeroDesiredReplicas(t *testing.T) {
+	p, s, boms, now := scenario()
+	s.Workloads = []Workload{{Name: "worker", Gaps: []string{"cannot get Deployment (Forbidden)"}}}
+	r, err := Evaluate(p, s, boms, now)
+	if err != nil || r.State != "unknown" || strings.Contains(strings.Join(r.Reasons, " "), "0 desired") {
+		t.Fatalf("unreadable replica target: %+v, %v", r, err)
+	}
+}
