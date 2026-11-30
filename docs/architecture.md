@@ -1,0 +1,61 @@
+# A decision a reviewer can reproduce
+
+A fixed image in a registry proves that a release exists. Closing a finding requires evidence about the replicas that actually run. This implementation follows one exact-version advisory across a reviewer-declared set of Kubernetes Deployments. The collector signs observations. The verifier derives a decision from those observations, the reviewer's policy, the reviewer's clock and digest-pinned CycloneDX documents.
+
+```mermaid
+flowchart LR
+    K[Kubernetes API] -->|Deployment, ReplicaSet, Pod status| C[Collector]
+    SK[Collector private key] --> C
+    C -->|Signed in-toto observation| E[DSSE envelope]
+    I[OCI image] -->|Scan exact artifact| B[CycloneDX document]
+    P[Reviewer policy] -->|Scope, versions, image to SBOM pins| V[Offline verifier]
+    PK[Trusted collector public key] --> V
+    E --> V
+    B --> V
+    T[Verification time] --> V
+    V --> R{Decision}
+    R --> O[Open with affected replica]
+    R --> X[Closed across declared scope]
+    R --> U[Unknown with evidence gaps]
+```
+
+## Decision contract
+
+| Observation | Result |
+| --- | --- |
+| A fresh, in-scope container runs an image with positive evidence of the affected component version | Open, including when a different replica is missing |
+| Every declared workload and expected regular container is covered by fresh, stable observations and positive fixed-version evidence | Closed |
+| Scope or coverage cannot establish closure, the snapshot has expired, or an image has no trusted package evidence | Unknown |
+| Signature, envelope or trusted policy is invalid | Verification error |
+
+The policy identifies the cluster by the UID of its `kube-system` namespace. Workload names refer to Deployments inside one namespace. Kubernetes owner UIDs link Deployments, ReplicaSets and Pods. Each observed regular container contributes its own runtime image ID. Desired image tags cannot establish runtime identity. A scaled-to-zero Deployment provides no running replica on which to establish closure.
+
+The artifact map is a reviewer trust input. Each entry binds a runtime image digest to the SHA-256 of exact SBOM bytes. The demo obtains those associations while building and scanning each image, independently of cluster reads. A Kubernetes runtime may expose a manifest digest or a configuration digest. Only identities explicitly catalogued from the artifact can contribute package evidence. The demo uses single-platform images. Operators must provision equivalent trusted bindings for their runtime and platform.
+
+## Trust boundaries and time
+
+The reviewer chooses the public key and policy independently of the bundle. The collector is trusted to report the API honestly. The release evidence supplier is trusted to scan the correct artifact and inventory the component accurately. A valid signature authenticates the collector's claim. It cannot establish that the node, API, collector, scanner or signing key was uncompromised.
+
+Discovery spans multiple API reads. Two inventory passes detect changes visible between reads. They cannot provide an atomic transaction across Kubernetes resource types or prove the current state of a disconnected node. Freshness starts at the beginning of collection. Successful offline verification describes the observation interval. A rollback becomes visible to a reviewer through a newly collected bundle. An old bundle can still be authenticated after it ceases to support a current closure.
+
+The supported advisory is deliberately narrow. It identifies one synthetic component by exact name and two explicit versions. Additional version ranges, package ecosystems and workload controller kinds require their own evidence rules.
+
+## Implementation and acceptance plan
+
+| Increment | Acceptance evidence |
+| --- | --- |
+| Define the scope and trust contract | Review the decision table, time model and declared omissions |
+| Evaluate replica and package observations | Test incomplete, mixed, duplicate, stale and future observations plus SBOM integrity |
+| Sign evidence and verify it offline | Test signature changes, key substitution and authenticated subject agreement |
+| Discover actual running replicas | Test ownership, incomplete status, rollouts and failed inventory reads |
+| Expose collection, independent verification and periodic reconciliation | Exercise CLI inputs, key handling, file creation and error exits |
+| Reproduce the lifecycle in kind | Observe open, closed, reopened and unknown using live changes; recheck a saved closure offline |
+| Automate verification | Run formatting, vet, race tests and the cluster scenario from a clean checkout |
+
+## Specifications
+
+- Kubernetes Deployment ownership and reconciliation. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+- Content-addressed image descriptors. [OCI image specification](https://github.com/opencontainers/image-spec/blob/main/descriptor.md)
+- Component inventory format. [CycloneDX specification](https://cyclonedx.org/specification/overview/)
+- Digest-bound statement subjects. [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+- Signature envelope and pre-authentication encoding. [DSSE protocol](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md)
