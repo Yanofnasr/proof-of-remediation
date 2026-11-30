@@ -1,2 +1,6 @@
 /bin/
 /demo-output/
+/observations/
+*.key
+*.kubeconfig
+__pycache__/

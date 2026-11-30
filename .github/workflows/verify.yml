@@ -1,0 +1,56 @@
+name: Verify remediation evidence
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting, static analysis and tests
+        run: |
+          shellcheck demo/run.sh scripts/install-tools.sh
+          make check
+
+      - name: Run the rollout, rollback and visibility scenarios
+        run: make demo
+        env:
+          DEMO_OUTPUT: ${{ runner.temp }}/demo-evidence
+
+      - name: Install Cosign
+        run: |
+          ./scripts/install-tools.sh cosign
+          echo "$GITHUB_WORKSPACE/bin/tools" >> "$GITHUB_PATH"
+
+      - name: Verify the closed evidence with Cosign
+        shell: bash
+        working-directory: ${{ runner.temp }}/demo-evidence
+        run: |
+          fixed_bom=$(jq -r --slurpfile p policy.json '
+            select(any(.components[]; .purl == ($p[0].package + "@" + $p[0].fixedVersion)
+              and .version == $p[0].fixedVersion))
+            | input_filename' sboms/*.json)
+          bom_hash=$(sha256sum "$fixed_bom" | cut -d' ' -f1)
+          image=$(jq -er --arg pin "sha256:$bom_hash" '
+            .artifacts | to_entries[] | select(.value == $pin) | .key' policy.json)
+
+          jq '{mediaType:"application/vnd.dev.sigstore.bundle.v0.3+json",
+               verificationMaterial:{publicKey:{hint:"collector"}}, dsseEnvelope:.}' \
+            closed.dsse.json > "$RUNNER_TEMP/closed.sigstore.json"
+          # The demo uses a local public key with no transparency-log entry.
+          cosign verify-blob-attestation --key collector.pub.pem --insecure-ignore-tlog \
+            --bundle "$RUNNER_TEMP/closed.sigstore.json" --digestAlg sha256 --digest "${image#sha256:}" \
+            --type https://github.com/Yanofnasr/proof-of-remediation/attestations/runtime-observation/v1
