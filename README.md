@@ -1,0 +1,78 @@
+# Proof of Remediation
+
+Verify that a vulnerability fix reached every Kubernetes workload in scope. A read-only collector records the images that replicas actually run. An offline verifier authenticates that observation, checks the package inventory of each image and decides whether the finding can close.
+
+The reference case is **CVE-2026-126187**, a Critical React Server Components advisory (CVSS 4.0 score 9.5). The demo tracks the published npm package `react-server-dom-webpack` across three Deployments and four replicas. On the 19.2 release line, React lists `19.2.8` as affected and `19.2.9` as patched. [React security advisory](https://github.com/react/react/security/advisories/GHSA-xqc2-xf4c-x3h3)
+
+Both images contain the actual upstream package. The fixture verifies the registry tarballs against pinned SHA-512 values before packaging them, and Syft scans the resulting images. The workload reads package metadata. The finding measures whether an affected **package revision** is deployed. Application reachability requires a separate assessment.
+
+| What changes | Expected result | Why |
+| --- | --- | --- |
+| The fixed image ships while one worker still runs version 19.2.8 | **Open** | The result names the Deployment, Pod, container and affected image digest |
+| The worker moves to 19.2.9 | **Closed** | Fresh observations and pinned SBOMs account for all four replicas |
+| Kubernetes rolls the worker back | **Open** | The running watcher sees the reintroduced image and publishes new signed evidence |
+| Workload read access is revoked after the worker is patched again | **Unknown** | The collector can establish cluster identity but cannot prove workload coverage |
+
+Read the [case study from a live run](docs/case-study.md) or inspect the [architecture diagram and trust boundaries](docs/architecture.md).
+
+## Run the demo
+
+On Linux x86-64, use a running Docker engine, Bash 4+, GNU coreutils, Make, Python 3, curl, jq, tar and Go with automatic toolchain selection enabled. The first run installs checksum-pinned kind, kubectl and Syft binaries under `bin/tools`, downloads the Kubernetes node image and fetches two integrity-pinned npm tarballs. Other Linux architectures require compatible native tools on `PATH`. The Go toolchain and module versions are in [go.mod](go.mod).
+
+```sh
+make check
+DEMO_OUTPUT="$PWD/demo-output" make demo
+```
+
+Choose a new output directory for each run. The demo creates and removes its own kind cluster, temporary kubeconfigs and private signing key. It uses a short-lived, read-only identity for collection. Saved evidence includes the public key, policy, upstream release pins, content-addressed SBOMs, four signed observations, their decisions and a recording of the watcher's decisions. With `DEMO_OUTPUT` unset, the script prints the temporary evidence directory it created.
+
+## Verify the closure independently
+
+The following command works after the cluster has been deleted. For an independent review, obtain the trusted collector public key and the policy through your own trusted channel. The demo generates both locally.
+
+```sh
+bin/remediation verify \
+  --key demo-output/collector.pub.pem \
+  --policy demo-output/policy.json \
+  --sboms demo-output/sboms \
+  --bundle demo-output/closed.dsse.json
+```
+
+The JSON result contains the advisory, cluster, namespace, named Deployments, observation interval, freshness deadline, state and reasons. A fresh closure becomes `unknown` when its evidence expires. The signature remains independently checkable. Under the demo policy, freshness lasts 15 minutes from the start of collection.
+
+To reconstruct the historical closure after the deadline, use the same inputs with `bin/remediation replay` in place of `bin/remediation verify`. The output labels the historical result as `decisionAtObservation` and includes `asOf`. Replay uses the signed end of collection and the supplied policy.
+
+A successfully evaluated `open`, `closed` or `unknown` decision exits zero. Invalid signatures, invalid inputs and operational failures exit nonzero. An automation that requires closure must check both command success and the state. This Bash pipeline enforces closure.
+
+```bash
+set -o pipefail
+bin/remediation verify --key demo-output/collector.pub.pem \
+  --policy demo-output/policy.json --sboms demo-output/sboms \
+  --bundle demo-output/closed.dsse.json | jq -e '.state == "closed"'
+```
+
+## Collect and reconcile
+
+For another namespace, supply a kubeconfig for a read-only identity and a reviewer-approved policy. Use the generated `demo-output/policy.json` as a working example. Its `artifacts` map keys are runtime image digests and its values are SHA-256 digests of the matching CycloneDX documents. Store each document in `sboms/<64-hex-digits>.json`. The [demo RBAC manifest](demo/access.yaml) lists the API permissions.
+
+```sh
+bin/remediation keygen --private collector.key --public collector.pub.pem
+
+bin/remediation collect --kubeconfig reader.kubeconfig --context review \
+  --policy policy.json --key collector.key --out observation.dsse.json
+
+bin/remediation watch --kubeconfig reader.kubeconfig --context review \
+  --policy policy.json --key collector.key --sboms sboms \
+  --dir observations --interval 30s
+```
+
+The watcher writes one envelope per successful poll and emits JSON lines with the previous and current decision. A cluster identity failure emits `unknown` without a bundle. Stop with Ctrl+C. A long-running deployment needs its own retention policy for the observation directory. Collection and key generation refuse to overwrite existing files.
+
+## Evidence model
+
+- **Runtime identity.** The collector follows Deployment, ReplicaSet and Pod owner UIDs, compares two inventories, and reads each regular container's actual status image ID. It retains affected images seen in either pass.
+- **Package identity.** The reviewer supplies the cluster, workload scope, exact package versions, maximum observation age and a map from runtime image digests to SBOM hashes. The npm package URL, CycloneDX component metadata and version must agree.
+- **Verification.** An in-toto v1 statement binds the observed image digests to a typed predicate. A DSSE envelope authenticates it with ECDSA P-256. An embedded Rego policy applies the decision precedence after the evidence checks. CI also verifies the closure signature, predicate type and a fixed-image subject with Cosign.
+- **Coverage.** A known affected replica keeps the finding open despite gaps elsewhere. Missing inventory, unsupported init or ephemeral containers, an unsettled rollout, a scaled-to-zero workload or an unrecognized package version can prevent closure.
+
+The security claim concerns image packages associated with API-reported running containers. Mounted volumes, writable container layers and application memory are outside the measurement. Read the [architecture and trust model](docs/architecture.md) for the decision contract, diagram and acceptance plan.

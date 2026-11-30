@@ -7,7 +7,8 @@ flowchart LR
     K[Kubernetes API] -->|Deployment, ReplicaSet, Pod status| C[Collector]
     SK[Collector private key] --> C
     C -->|Signed in-toto observation| E[DSSE envelope]
-    I[OCI image] -->|Scan exact artifact| B[CycloneDX document]
+    N[Integrity-pinned npm release] --> I[Single-platform OCI image]
+    I -->|Scan exact artifact| B[CycloneDX document]
     P[Reviewer policy] -->|Scope, versions, image to SBOM pins| V[Offline verifier]
     PK[Trusted collector public key] --> V
     E --> V
@@ -36,9 +37,9 @@ The artifact map is a reviewer trust input. Each entry binds a runtime image dig
 
 The reviewer chooses the public key and policy independently of the bundle. The collector is trusted to report the API honestly. The release evidence supplier is trusted to scan the correct artifact and inventory the component accurately. A valid signature authenticates the collector's claim. It cannot establish that the node, API, collector, scanner or signing key was uncompromised.
 
-Discovery spans multiple API reads. Two inventory passes detect changes visible between reads. They cannot provide an atomic transaction across Kubernetes resource types or prove the current state of a disconnected node. Freshness starts at the beginning of collection. Successful offline verification describes the observation interval. A rollback becomes visible to a reviewer through a newly collected bundle. An old bundle can still be authenticated after it ceases to support a current closure.
+Discovery spans multiple API reads. Two inventory passes detect changes visible between reads. They cannot provide an atomic transaction across Kubernetes resource types or prove the current state of a disconnected node. Freshness starts at the beginning of collection. Successful offline verification describes the observation interval. A rollback becomes visible to a reviewer through a newly collected bundle. An old bundle can still be authenticated after it ceases to support a current closure. The separate replay command reconstructs the decision at the signed observation time and labels the result as historical.
 
-The supported advisory is deliberately narrow. It identifies one synthetic component by exact name and two explicit versions. Additional version ranges, package ecosystems and workload controller kinds require their own evidence rules.
+The policy identifies one library by a canonical, unscoped npm package URL and two explicit versions. The reference case uses the 19.2.8 and 19.2.9 releases of react-server-dom-webpack for CVE-2026-126187. Other release lines and additional versions remain unknown under this policy. The CycloneDX library type, component name, group, version and versioned PURL must agree. The verifier reads CycloneDX JSON 1.4 through 1.6. Mounted volumes, runtime file writes and code loaded into memory fall outside the image inventory. Application-level exploitability depends on how the framework uses the package. Additional version ranges, package ecosystems and workload controller kinds require their own evidence rules.
 
 ## Implementation and acceptance plan
 
@@ -49,7 +50,7 @@ The supported advisory is deliberately narrow. It identifies one synthetic compo
 | Sign evidence and verify it offline | Test signature changes, key substitution and authenticated subject agreement |
 | Discover actual running replicas | Test ownership, incomplete status, rollouts and failed inventory reads |
 | Expose collection, independent verification and periodic reconciliation | Exercise CLI inputs, key handling, file creation and error exits |
-| Reproduce the lifecycle in kind | Observe open, closed, reopened and unknown using live changes; recheck a saved closure offline |
+| Reproduce the lifecycle in kind | Observe open, closed, reopened and unknown using live changes and recheck a saved closure offline |
 | Automate verification | Run formatting, vet, race tests and the cluster scenario from a clean checkout |
 
 ## Specifications
