@@ -1,0 +1,250 @@
+// Command remediation collects and verifies evidence for one Kubernetes finding.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Yanofnasr/proof-of-remediation/internal/attest"
+	"github.com/Yanofnasr/proof-of-remediation/internal/cluster"
+	"github.com/Yanofnasr/proof-of-remediation/internal/proof"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+	kjson "sigs.k8s.io/json"
+)
+
+const usage = `Usage: remediation <command> [flags]
+
+  keygen   Generate a local signing key pair
+  collect  Sign one observation from an explicit Kubernetes context
+  verify   Authenticate and evaluate a saved observation offline
+  watch    Collect periodically and emit decisions as JSON lines
+
+Run remediation <command> -h for flags.`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out, stderr io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	cmd := args[0]
+	if cmd == "help" || cmd == "-h" || cmd == "--help" {
+		_, err := fmt.Fprintln(out, usage)
+		return err
+	}
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var privatePath, publicPath, keyPath, policyPath, configPath, kubeContext, bundlePath, directory, sbomDir string
+	var interval time.Duration
+	if cmd == "keygen" {
+		fs.StringVar(&privatePath, "private", "", "new private PEM file")
+		fs.StringVar(&publicPath, "public", "", "new public PEM file")
+	} else {
+		fs.StringVar(&policyPath, "policy", "", "reviewer policy JSON")
+		fs.StringVar(&keyPath, "key", "", "signing private PEM for collection or trusted public PEM for verification")
+		switch cmd {
+		case "collect", "watch":
+			fs.StringVar(&configPath, "kubeconfig", "", "trusted kubeconfig file")
+			fs.StringVar(&kubeContext, "context", "", "explicit Kubernetes context")
+		case "verify":
+			fs.StringVar(&bundlePath, "bundle", "", "signed DSSE envelope")
+		default:
+			return fmt.Errorf("unknown command %q\n%s", cmd, usage)
+		}
+		if cmd == "collect" {
+			fs.StringVar(&bundlePath, "out", "", "new evidence file")
+		} else {
+			fs.StringVar(&sbomDir, "sboms", "", "directory of hash-named CycloneDX JSON files")
+		}
+		if cmd == "watch" {
+			fs.DurationVar(&interval, "interval", 30*time.Second, "pause between completed observations")
+			fs.StringVar(&directory, "dir", "", "evidence output directory")
+		}
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	var missing string
+	fs.VisitAll(func(f *flag.Flag) {
+		if f.Value.String() == "" && missing == "" {
+			missing = f.Name
+		}
+	})
+	if missing != "" {
+		return fmt.Errorf("--%s is required", missing)
+	}
+	if cmd == "keygen" {
+		private, public, err := attest.GenerateKey()
+		if err != nil {
+			return err
+		}
+		// Publish the public half first so an existing destination cannot leave a new secret behind.
+		if err := publish(publicPath, public, 0644); err != nil {
+			return err
+		}
+		if err := publish(privatePath, private, 0600); err != nil {
+			return errors.Join(err, os.Remove(publicPath))
+		}
+		return nil
+	}
+
+	p, err := loadPolicy(policyPath)
+	if err != nil {
+		return err
+	}
+	key, err := readLimited(keyPath, 16<<10)
+	if err != nil {
+		return err
+	}
+	if cmd == "verify" {
+		data, err := readLimited(bundlePath, 16<<20)
+		if err != nil {
+			return err
+		}
+		s, err := attest.Verify(data, key)
+		if err != nil {
+			return err
+		}
+		result, err := decide(p, s, sbomDir)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(result)
+	}
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		&clientcmd.ClientConfigLoadingRules{ExplicitPath: configPath},
+		&clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		return err
+	}
+	cfg.Timeout = 15 * time.Second
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	collect := func(ctx context.Context) (proof.Snapshot, error) {
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		return cluster.Collect(ctx, client, p)
+	}
+	if cmd == "watch" {
+		if interval <= 0 {
+			return errors.New("--interval must be positive")
+		}
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return err
+		}
+		return watch(ctx, collect, p, key, sbomDir, directory, interval, out)
+	}
+	s, err := collect(ctx)
+	if err != nil {
+		return err
+	}
+	return signTo(s, key, bundlePath)
+}
+
+func loadPolicy(path string) (proof.Policy, error) {
+	var p proof.Policy
+	data, err := readLimited(path, 1<<20)
+	if err != nil {
+		return p, err
+	}
+	problems, err := kjson.UnmarshalStrict(data, &p)
+	if err = errors.Join(append(problems, err)...); err != nil {
+		return p, fmt.Errorf("read policy: %w", err)
+	}
+	return p, proof.ValidatePolicy(p)
+}
+
+func decide(p proof.Policy, s proof.Snapshot, dir string) (proof.Result, error) {
+	// Only read SBOMs for observed images with trusted pins. Reuse shared documents across image identities.
+	boms, documents := map[string][]byte{}, map[string][]byte{}
+	total := 0
+	for _, w := range s.Workloads {
+		for _, pod := range w.Pods {
+			for _, c := range pod.Containers {
+				pin, ok := p.Artifacts[c.Digest]
+				if !ok {
+					continue
+				}
+				data, seen := documents[pin]
+				if !seen {
+					name := strings.TrimPrefix(pin, "sha256:") + ".json"
+					var err error
+					data, err = readLimited(filepath.Join(dir, name), 16<<20)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						return proof.Result{}, err
+					}
+					total += len(data)
+					if total > 128<<20 {
+						return proof.Result{}, errors.New("SBOM input exceeds 128 MiB")
+					}
+					documents[pin] = data
+				}
+				boms[c.Digest] = data
+			}
+		}
+	}
+	return proof.Evaluate(p, s, boms, time.Now().UTC())
+}
+
+func signTo(s proof.Snapshot, key []byte, path string) error {
+	data, err := attest.Sign(s, key)
+	if err != nil {
+		return err
+	}
+	return publish(path, data, 0600)
+}
+
+func readLimited(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
+	}
+	return data, nil
+}
+
+// A same-directory hard link publishes a complete file and atomically refuses existing destinations.
+func publish(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".remediation-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(mode)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
+}

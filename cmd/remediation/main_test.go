@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yanofnasr/proof-of-remediation/internal/attest"
+	"github.com/Yanofnasr/proof-of-remediation/internal/proof"
+)
+
+func TestKeygenPreservesExistingFiles(t *testing.T) {
+	dir := t.TempDir()
+	private, public := filepath.Join(dir, "private"), filepath.Join(dir, "public")
+	runKeygen := func() error {
+		return run(t.Context(), []string{"keygen", "--public", public, "--private", private}, io.Discard, io.Discard)
+	}
+	if err := runKeygen(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(private)
+	if err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatal(fi, err)
+	}
+	if err := runKeygen(); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected collision, got %v", err)
+	}
+	if err := os.Remove(public); err != nil {
+		t.Fatal(err)
+	}
+	if err := runKeygen(); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected private collision, got %v", err)
+	}
+	after, _ := os.ReadFile(private)
+	if !bytes.Equal(before, after) {
+		t.Fatal("existing private key changed")
+	}
+	if _, err := os.Stat(public); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("orphaned mismatched public key", err)
+	}
+}
+
+func TestOfflineCLI(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	private, public, err := attest.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	bom := []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"example","version":"2.0.0","purl":"pkg:npm/example@2.0.0"}]}`)
+	pin := fmt.Sprintf("%x", sha256.Sum256(bom))
+	sbomPath := write(pin+".json", bom)
+	p := proof.Policy{Advisory: "LOCAL-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60, Artifacts: map[string]string{digest: "sha256:" + pin}}
+	now := time.Now().UTC()
+	s := proof.Snapshot{ClusterUID: p.ClusterUID, Namespace: p.Namespace, StartedAt: now, ObservedAt: now, Workloads: []proof.Workload{{Name: "worker", UID: "work", Desired: 1, Pods: []proof.Pod{{Name: "worker-1", UID: "pod", Expected: []string{"app"}, Containers: []proof.Container{{Name: "app", Digest: digest}}}}}}}
+	data, err := attest.Sign(s, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyBytes, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := write("policy.json", policyBytes)
+	bundle := write("bundle.json", data)
+	args := []string{"verify", "--key", write("public", public), "--policy", policy, "--bundle", bundle, "--sboms", dir}
+	verify := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(t.Context(), args, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		var result proof.Result
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.State != want {
+			t.Fatal(out.String(), err)
+		}
+	}
+	verify("closed")
+	if err := os.Remove(sbomPath); err != nil {
+		t.Fatal(err)
+	}
+	verify("unknown")
+	write(pin+".json", append(bom, ' '))
+	verify("unknown")
+	// Duplicate trust inputs must fail even if they contain identical values.
+	write("policy.json", bytes.Replace(policyBytes, []byte(`"namespace":"demo"`), []byte(`"namespace":"demo","namespace":"demo"`), 1))
+	if err := run(t.Context(), args, io.Discard, io.Discard); err == nil {
+		t.Fatal("accepted duplicate namespace")
+	}
+}
+
+type eventSink struct {
+	events []event
+	stop   context.CancelFunc
+}
+
+func (s *eventSink) Write(data []byte) (int, error) {
+	var e event
+	if err := json.Unmarshal(data, &e); err != nil {
+		return 0, err
+	}
+	s.events = append(s.events, e)
+	if len(s.events) == 2 {
+		s.stop()
+	}
+	return len(data), nil
+}
+
+func TestWatchReportsLossOfClusterIdentity(t *testing.T) {
+	dir := t.TempDir()
+	key, pub, err := attest.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := proof.Policy{Advisory: "SYN-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	count := 0
+	collect := func(context.Context) (proof.Snapshot, error) {
+		count++
+		if count > 1 {
+			return proof.Snapshot{}, errors.New("identity endpoint unavailable")
+		}
+		now := time.Now().UTC()
+		return proof.Snapshot{ClusterUID: p.ClusterUID, Namespace: p.Namespace, StartedAt: now, ObservedAt: now}, nil
+	}
+	out := &eventSink{stop: cancel}
+	if err := watch(ctx, collect, p, key, dir, dir, time.Millisecond, out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.events) != 2 {
+		t.Fatal(out.events)
+	}
+	first, last := out.events[0], out.events[1]
+	if last.State != "unknown" || last.Bundle != "" || last.Previous != first.State || len(last.Reasons) != 1 || last.Reasons[0] != "identity endpoint unavailable" {
+		t.Fatal(last)
+	}
+	data, err := os.ReadFile(first.Bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attest.Verify(data, pub); err != nil {
+		t.Fatal(err)
+	}
+}
