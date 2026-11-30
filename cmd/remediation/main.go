@@ -30,6 +30,7 @@ const usage = `Usage: remediation <command> [flags]
   keygen   Generate a local signing key pair
   collect  Sign one observation from an explicit Kubernetes context
   verify   Authenticate and evaluate a saved observation offline
+  replay   Reconstruct a historical decision at the signed observation time
   watch    Collect periodically and emit decisions as JSON lines
 
 Run remediation <command> -h for flags.`
@@ -66,7 +67,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		case "collect", "watch":
 			fs.StringVar(&configPath, "kubeconfig", "", "trusted kubeconfig file")
 			fs.StringVar(&kubeContext, "context", "", "explicit Kubernetes context")
-		case "verify":
+		case "verify", "replay":
 			fs.StringVar(&bundlePath, "bundle", "", "signed DSSE envelope")
 		default:
 			return fmt.Errorf("unknown command %q\n%s", cmd, usage)
@@ -119,7 +120,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if cmd == "verify" {
+	if cmd == "verify" || cmd == "replay" {
 		data, err := readLimited(bundlePath, maxEnvelopeBytes)
 		if err != nil {
 			return err
@@ -128,9 +129,22 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		result, err := decide(p, s, sbomDir)
+		var asOf time.Time
+		if cmd == "replay" {
+			if s.ObservedAt.IsZero() || s.ObservedAt.After(time.Now()) {
+				return errors.New("historical replay requires an observation ending in the past")
+			}
+			asOf = s.ObservedAt
+		}
+		result, err := decide(p, s, sbomDir, asOf)
 		if err != nil {
 			return err
+		}
+		if cmd == "replay" {
+			return json.NewEncoder(out).Encode(struct {
+				AsOf     time.Time    `json:"asOf"`
+				Decision proof.Result `json:"decisionAtObservation"`
+			}{asOf, result})
 		}
 		return json.NewEncoder(out).Encode(result)
 	}
@@ -179,7 +193,7 @@ func loadPolicy(path string) (proof.Policy, error) {
 	return p, proof.ValidatePolicy(p)
 }
 
-func decide(p proof.Policy, s proof.Snapshot, dir string) (proof.Result, error) {
+func decide(p proof.Policy, s proof.Snapshot, dir string, asOf time.Time) (proof.Result, error) {
 	// Only read SBOMs for observed images with trusted pins. Reuse shared documents across image identities.
 	boms, documents := map[string][]byte{}, map[string][]byte{}
 	total := 0
@@ -208,7 +222,10 @@ func decide(p proof.Policy, s proof.Snapshot, dir string) (proof.Result, error) 
 			}
 		}
 	}
-	return proof.Evaluate(p, s, boms, time.Now().UTC())
+	if asOf.IsZero() {
+		asOf = time.Now().UTC()
+	}
+	return proof.Evaluate(p, s, boms, asOf)
 }
 
 func signTo(s proof.Snapshot, key []byte, path string) error {

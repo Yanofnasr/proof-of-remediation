@@ -97,6 +97,35 @@ func TestOfflineCLI(t *testing.T) {
 		}
 	}
 	verify("closed")
+	s.StartedAt, s.ObservedAt = now.Add(-time.Hour), now.Add(-time.Hour)
+	expired, err := attest.Sign(s, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("bundle.json", expired)
+	verify("unknown")
+	replay := append([]string{"replay"}, args[1:]...)
+	var archived bytes.Buffer
+	if err := run(t.Context(), replay, &archived, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Decision proof.Result `json:"decisionAtObservation"`
+		State    string       `json:"state"`
+	}
+	if err := json.Unmarshal(archived.Bytes(), &report); err != nil || report.State != "" || report.Decision.State != "closed" {
+		t.Fatal(archived.String(), err)
+	}
+	s.ObservedAt = now.Add(time.Hour)
+	future, err := attest.Sign(s, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("bundle.json", future)
+	if err := run(t.Context(), replay, io.Discard, io.Discard); err == nil {
+		t.Fatal("future historical replay")
+	}
+	write("bundle.json", data)
 	if err := os.Remove(sbomPath); err != nil {
 		t.Fatal(err)
 	}

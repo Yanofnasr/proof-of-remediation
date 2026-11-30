@@ -35,7 +35,7 @@ func watch(ctx context.Context, collect observation, p proof.Policy, key []byte,
 			if err := signTo(s, key, e.Bundle); err != nil {
 				return err
 			}
-			e.Result, err = decide(p, s, sboms)
+			e.Result, err = decide(p, s, sboms, time.Time{})
 			if err != nil {
 				return err
 			}
