@@ -71,7 +71,7 @@ The watcher writes one envelope per successful poll and emits JSON lines with th
 ## Evidence model
 
 - **Runtime identity.** The collector follows Deployment, ReplicaSet and Pod owner UIDs, compares two inventories, and reads each regular container's actual status image ID. It retains affected images seen in either pass.
-- **Package identity.** The reviewer supplies the cluster, workload scope, exact package versions, maximum observation age and a map from runtime image digests to SBOM hashes. The npm package URL, CycloneDX component metadata and version must agree.
+- **Package identity.** The reviewer supplies the cluster, workload scope, exact package versions, maximum observation age and a map from runtime image digests to SBOM hashes. The npm package URL, CycloneDX component metadata and version must agree. Each matching component must also identify its installed directory or manifest through a [CycloneDX occurrence or Syft path](docs/architecture.md#package-installation-evidence). Lockfile-only evidence leaves the version unconfirmed.
 - **Verification.** An in-toto v1 statement binds the observed image digests to a typed predicate. A DSSE envelope authenticates it with ECDSA P-256. An embedded Rego policy applies the decision precedence after the evidence checks. CI also verifies the closure signature, predicate type and a fixed-image subject with Cosign.
 - **Coverage.** A known affected replica keeps the finding open despite gaps elsewhere. Missing inventory, unsupported init or ephemeral containers, an unsettled rollout, a scaled-to-zero workload or an unrecognized package version can prevent closure.
 

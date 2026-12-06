@@ -68,7 +68,7 @@ func TestOfflineCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
-	bom := []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"example","version":"2.0.0","purl":"pkg:npm/example@2.0.0"}]}`)
+	bom := []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"example","version":"2.0.0","purl":"pkg:npm/example@2.0.0","evidence":{"occurrences":[{"location":"/app/node_modules/example/package.json"}]}}]}`)
 	pin := fmt.Sprintf("%x", sha256.Sum256(bom))
 	sbomPath := write(pin+".json", bom)
 	p := proof.Policy{Advisory: "LOCAL-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60, Artifacts: map[string]string{digest: "sha256:" + pin}}

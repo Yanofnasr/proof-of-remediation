@@ -224,7 +224,7 @@ func TestSecondPassDeadlinePreservesEvidenceAndPreventsClosure(t *testing.T) {
 			p := scope()
 			p.Advisory, p.Package, p.AffectedVersion, p.FixedVersion = "DEMO-1", "pkg:npm/widget", "1.0", "1.1"
 			p.MaxAgeSeconds = 120
-			bom := []byte(fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"widget","type":"library","version":%q,"purl":%q}]}`, tc.version, p.Package+"@"+tc.version))
+			bom := []byte(fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"widget","type":"library","version":%q,"purl":%q,"evidence":{"occurrences":[{"location":"/app/node_modules/widget/package.json"}]}}]}`, tc.version, p.Package+"@"+tc.version))
 			p.Artifacts = map[string]string{tc.digest: fmt.Sprintf("sha256:%x", sha256.Sum256(bom))}
 			var s proof.Snapshot
 			synctest.Test(t, func(t *testing.T) {

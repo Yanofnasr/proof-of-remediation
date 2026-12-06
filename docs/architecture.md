@@ -39,7 +39,22 @@ The reviewer chooses the public key and policy independently of the bundle. The 
 
 Discovery spans multiple API reads. Two inventory passes detect changes visible between reads. They cannot provide an atomic transaction across Kubernetes resource types or prove the current state of a disconnected node. Freshness starts at the beginning of collection. Successful offline verification describes the observation interval. A rollback becomes visible to a reviewer through a newly collected bundle. An old bundle can still be authenticated after it ceases to support a current closure. The separate replay command reconstructs the decision at the signed observation time and labels the result as historical.
 
-The policy identifies one library by a canonical, unscoped npm package URL and two explicit versions. The reference case uses the 19.2.8 and 19.2.9 releases of react-server-dom-webpack for CVE-2026-126187. Other release lines and additional versions remain unknown under this policy. The CycloneDX library type, component name, group, version and versioned PURL must agree. The verifier reads CycloneDX JSON 1.4 through 1.6. Mounted volumes, runtime file writes and code loaded into memory fall outside the image inventory. Application-level exploitability depends on how the framework uses the package. Additional version ranges, package ecosystems and workload controller kinds require their own evidence rules.
+The policy identifies one library by a canonical, unscoped npm package URL and two explicit versions. The reference case uses the 19.2.8 and 19.2.9 releases of react-server-dom-webpack for CVE-2026-126187. Other release lines and additional versions remain unknown under this policy.
+
+### Package installation evidence
+
+The verifier checks the root component and nested inventory in CycloneDX JSON 1.4 through 1.6. Library type, component name, group, version and versioned PURL must agree. Every matching entry needs its own installation path, whether its scope is required, optional, excluded or omitted. A parent or sibling cannot supply that path.
+
+| Source on the matching component | Accepted versions |
+| --- | --- |
+| `evidence.occurrences[].location` | CycloneDX 1.5 and 1.6 |
+| Syft property named `syft:location:<index>:path` with a numeric index | CycloneDX 1.4 through 1.6 |
+
+At least one path must identify the package's own `node_modules/<name>` directory or its direct `package.json`. For example, Syft reports `/app/node_modules/react-server-dom-webpack/package.json` in the demo. A lockfile alone, an example manifest or a missing path leaves the version unconfirmed. This prevents closure even when a different entry establishes a fixed version. An independently confirmed affected copy still takes precedence and keeps the finding open.
+
+### Measurement limits
+
+Mounted volumes, runtime file writes and code loaded into memory fall outside the image inventory. Application-level exploitability depends on how the framework uses the package. Additional version ranges, package ecosystems and workload controller kinds require their own evidence rules.
 
 ## Implementation and acceptance plan
 

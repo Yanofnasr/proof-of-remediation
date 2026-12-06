@@ -12,8 +12,18 @@ import (
 
 const image = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
+const installedManifest = `"evidence":{"occurrences":[{"location":"/app/node_modules/receipt-template/package.json"}]}`
+
+func library(version string, fields ...string) string {
+	entry := fmt.Sprintf(`{"type":"library","name":"receipt-template","version":%q,"purl":%q`, version, "pkg:npm/receipt-template@"+version)
+	for _, field := range fields {
+		entry += "," + field
+	}
+	return entry + "}"
+}
+
 func inventory(version string) string {
-	return fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"receipt-template","version":%q,"purl":%q}]}`, version, "pkg:npm/receipt-template@"+version)
+	return `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[` + library(version, installedManifest) + `]}`
 }
 
 func pinned(p *Policy, boms map[string][]byte, content string) {
@@ -115,17 +125,16 @@ func TestDecisions(t *testing.T) {
 }
 
 func TestCycloneDXProfile(t *testing.T) {
-	fixed := `{"type":"library","name":"receipt-template","version":"1.1","purl":"pkg:npm/receipt-template@1.1"}`
-	affected := `{"type":"library","name":"receipt-template","version":"1.0","purl":"pkg:npm/receipt-template@1.0"}`
+	fixed := library("1.1", installedManifest)
+	affected := library("1.0", installedManifest)
 	for _, tc := range []struct{ name, fields, state string }{
 		{"nested", `"components":[{"type":"framework","name":"wrapper","components":[` + fixed + `]}]`, "closed"},
 		{"metadata child", `"metadata":{"component":{"type":"container","name":"image","components":[` + fixed + `]}}`, "closed"},
 		{"no package", `"components":[]`, "unknown"},
 		{"duplicate key", `"components":[` + affected + `],"components":[` + fixed + `]`, "unknown"},
 		{"wrong type", `"components":[` + strings.Replace(fixed, "library", "file", 1) + `]`, "unknown"},
-		{"optional", `"components":[` + strings.Replace(fixed, "{", `{"scope":"optional",`, 1) + `]`, "unknown"},
-		{"optional parent", `"components":[{"type":"framework","name":"wrapper","scope":"optional","components":[` + fixed + `]}]`, "unknown"},
-		{"excluded", `"components":[` + strings.Replace(fixed, "{", `{"scope":"excluded",`, 1) + `]`, "unknown"},
+		{"unsupported scope", `"components":[` + library("1.1", installedManifest, `"scope":"other"`) + `]`, "unknown"},
+		{"optional parent", `"components":[{"type":"framework","name":"wrapper","scope":"optional","components":[` + library("1.1") + `]}]`, "unknown"},
 		{"incomplete", `"compositions":[{"aggregate":"incomplete"}],"components":[` + fixed + `]`, "unknown"},
 		{"foreign ecosystem", `"components":[` + strings.Replace(fixed, "pkg:npm/", "pkg:pypi/", 1) + `]`, "unknown"},
 		{"missing purl", `"components":[{"name":"receipt-template","type":"library","version":"1.1"}]`, "unknown"},
@@ -145,6 +154,127 @@ func TestCycloneDXProfile(t *testing.T) {
 			got, err := Evaluate(p, s, b, now)
 			if err != nil || got.State != tc.state {
 				t.Fatalf("got %+v, %v; want %s", got, err, tc.state)
+			}
+		})
+	}
+}
+
+func TestScopedInventoryEvidence(t *testing.T) {
+	fixed := library("1.1")
+	affected := library("1.0")
+	with := func(component, fields string) string {
+		return strings.TrimSuffix(component, "}") + "," + fields + "}"
+	}
+	occurrence := func(location string) string {
+		return fmt.Sprintf(`"evidence":{"occurrences":[{"location":%q}]}`, location)
+	}
+	withScope := func(component, scope string) string {
+		return with(component, fmt.Sprintf(`"scope":%q`, scope))
+	}
+	excluded := withScope(affected, "excluded")
+	installed := installedManifest
+	lockfile := occurrence("/app/node_modules/receipt-template/examples/package-lock.json")
+	example := occurrence("/app/node_modules/receipt-template/examples/package.json")
+	parent := func(scope, child string) string {
+		return fmt.Sprintf(`{"type":"application","name":"wrapper","scope":%q,"components":[%s]}`, scope, child)
+	}
+	list := func(other string) string { return `"components":[` + with(fixed, installed) + "," + other + "]" }
+	for _, tc := range []struct{ name, fields, state string }{
+		{"affected root overrides fixed inventory", `"components":[` + with(fixed, installed) + `],"metadata":{"component":` + with(affected, installed) + "}", "open"},
+		{"affected root overrides fixed child", `"metadata":{"component":` + library("1.0", installed, `"components":[`+with(fixed, installed)+"]") + "}", "open"},
+		{"unplaced root cannot borrow child location", `"metadata":{"component":` + with(affected, `"components":[`+with(fixed, installed)+"]") + "}", "unknown"},
+		{"installed affected overrides ambiguous fixed", `"components":[` + fixed + "," + with(affected, installed) + "]", "open"},
+		{"installed excluded copy", list(with(excluded, installed)), "open"},
+		{"excluded copy with no location", list(excluded), "unknown"},
+		{"installed fixed occurrence", `"components":[` + with(withScope(fixed, "optional"), installed) + "]", "closed"},
+		{"occurrence reference only", list(with(excluded, `"evidence":{"occurrences":[{"bom-ref":"installed"}]}`)), "unknown"},
+		{"blank location", list(with(excluded, occurrence(" "))), "unknown"},
+		{"logical location", list(with(excluded, occurrence("com.example.Receipt"))), "unknown"},
+		{"lockfile location", list(with(excluded, occurrence("/app/package-lock.json"))), "unknown"},
+		{"nested lockfile for affected copy", list(with(excluded, lockfile)), "unknown"},
+		{"nested lockfile for fixed copy", `"components":[` + with(withScope(fixed, "optional"), lockfile) + "]", "unknown"},
+		{"example manifest for affected copy", list(with(excluded, example)), "unknown"},
+		{"example manifest for fixed copy", `"components":[` + with(withScope(fixed, "optional"), example) + "]", "unknown"},
+		{"nested installation manifest", list(with(excluded, occurrence("./node_modules/parent/node_modules/receipt-template/package.json"))), "open"},
+		{"nested package directory", list(with(excluded, occurrence("/app/node_modules/parent/node_modules/receipt-template"))), "open"},
+		{"duplicate fixed with unplaced conditional entry", list(withScope(fixed, "optional")), "unknown"},
+		{"URL location", list(with(excluded, occurrence("https://example.test/node_modules/receipt-template/package.json"))), "unknown"},
+		{"different installed package", list(with(excluded, occurrence("/app/node_modules/unrelated/package.json"))), "unknown"},
+		{"nested dependency location", list(with(excluded, occurrence("/app/node_modules/receipt-template/node_modules/unrelated/index.js"))), "unknown"},
+		{"traversal location", list(with(excluded, occurrence("/app/node_modules/receipt-template/../other.js"))), "unknown"},
+		{"installed optional copy", list(with(withScope(affected, "optional"), installed)), "open"},
+		{"excluded ancestor with installed child", list(parent("excluded", with(affected, installed))), "open"},
+		{"unknown parent scope blocks closure", list(parent("other", with(fixed, installed))), "unknown"},
+		{"unknown parent scope preserves affected child", list(parent("other", with(affected, installed))), "open"},
+		{"nested optional ancestor with unplaced child", list(parent("optional", parent("required", affected))), "unknown"},
+		{"parent occurrence cannot place child", list(with(parent("excluded", affected), installed)), "unknown"},
+		{"foreign PURL cannot establish affected", list(strings.Replace(with(excluded, installed), "pkg:npm/", "pkg:pypi/", 1)), "unknown"},
+		{"wrong type cannot establish affected", list(strings.Replace(with(excluded, installed), `"library"`, `"file"`, 1)), "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, s, b, now := scenario()
+			pinned(&p, b, `{"bomFormat":"CycloneDX","specVersion":"1.6",`+tc.fields+"}")
+			r, err := Evaluate(p, s, b, now)
+			if err != nil || r.State != tc.state {
+				t.Fatalf("got %+v, %v; want %s", r, err, tc.state)
+			}
+		})
+	}
+}
+
+func TestInstallationEvidence(t *testing.T) {
+	const manifest = "/app/node_modules/receipt-template/package.json"
+	property := func(key, location string) string {
+		return fmt.Sprintf(`"properties":[{"name":%q,"value":%q}]`, key, location)
+	}
+	syft := property("syft:location:0:path", manifest)
+	for _, scope := range []string{"", "required", "optional", "excluded"} {
+		for _, tc := range []struct{ name, spec, evidence, fixed, affected string }{
+			{"missing", "1.6", "", "unknown", "unknown"},
+			{"lockfile only", "1.6", `"evidence":{"occurrences":[{"location":"/app/package-lock.json"}]}`, "unknown", "unknown"},
+			{"installed manifest", "1.6", installedManifest, "closed", "open"},
+			{"Syft package path", "1.6", syft, "closed", "open"},
+			{"Syft on 1.4", "1.4", syft, "closed", "open"},
+			{"Syft lockfile only", "1.6", property("syft:location:0:path", "/app/package-lock.json"), "unknown", "unknown"},
+			{"Syft unrelated property", "1.6", property("syft:location:0:layerID", manifest), "unknown", "unknown"},
+			{"Syft malformed index", "1.6", property("syft:location:x:path", manifest), "unknown", "unknown"},
+			{"Syft wrong package", "1.6", property("syft:location:0:path", "/app/node_modules/other/package.json"), "unknown", "unknown"},
+			{"Syft example manifest", "1.6", property("syft:location:0:path", "/app/node_modules/receipt-template/examples/package.json"), "unknown", "unknown"},
+			{"Syft traversal", "1.6", property("syft:location:0:path", "/app/../node_modules/receipt-template"), "unknown", "unknown"},
+			{"Syft repeated separator", "1.6", property("syft:location:0:path", ".//node_modules/receipt-template"), "unknown", "unknown"},
+			{"Syft multiple locations", "1.6", `"properties":[{"name":"syft:location:0:path","value":"/app/package-lock.json"},{"name":"syft:location:12:path","value":"./node_modules/receipt-template"}]`, "closed", "open"},
+		} {
+			t.Run("scope="+scope+"/"+tc.name, func(t *testing.T) {
+				var fields []string
+				if scope != "" {
+					fields = append(fields, `"scope":"`+scope+`"`)
+				}
+				if tc.evidence != "" {
+					fields = append(fields, tc.evidence)
+				}
+				p, s, b, now := scenario()
+				for version, want := range map[string]string{p.FixedVersion: tc.fixed, p.AffectedVersion: tc.affected} {
+					doc := fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":%q,"components":[%s]}`, tc.spec, library(version, fields...))
+					pinned(&p, b, doc)
+					got, err := Evaluate(p, s, b, now)
+					if err != nil || got.State != want {
+						t.Errorf("version %s: got %s, %v; want %s", version, got.State, err, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestOccurrenceSpecVersions(t *testing.T) {
+	const document = `{"bomFormat":"CycloneDX","specVersion":%q,"components":[{"type":"library","name":"receipt-template","version":"1.0","purl":"pkg:npm/receipt-template@1.0","scope":"optional","evidence":{"occurrences":[{"location":"/app/node_modules/receipt-template/package.json"}]}}]}`
+	for _, tc := range []struct{ spec, state string }{{"1.4", "unknown"}, {"1.5", "open"}, {"1.6", "open"}} {
+		t.Run(tc.spec, func(t *testing.T) {
+			p, s, b, now := scenario()
+			pinned(&p, b, fmt.Sprintf(document, tc.spec))
+			r, err := Evaluate(p, s, b, now)
+			if err != nil || r.State != tc.state {
+				t.Fatalf("got %+v, %v; want %s", r, err, tc.state)
 			}
 		})
 	}
