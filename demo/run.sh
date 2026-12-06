@@ -166,7 +166,24 @@ stop_watch
 ns set image deployment/worker "service=$fixed_image"
 settle worker
 ns delete rolebinding runtime-reader
+deadline=$((SECONDS + 30))
+while kubectl --context "$context" --kubeconfig "$work/reader.kubeconfig" --request-timeout=3s \
+    -n remediation-demo get pods -o name >/dev/null 2>"$work/read-error"; do
+  if (( SECONDS >= deadline )); then echo "Collector still has Pod list access after revocation" >&2; exit 1; fi
+  sleep 1
+done
+if ! grep -Fq '(Forbidden)' "$work/read-error" ||
+   ! grep -Fq 'User "system:serviceaccount:remediation-demo:collector" cannot list resource "pods"' "$work/read-error"; then
+  echo "Expected the API server to deny the collector's Pod list request" >&2
+  cat "$work/read-error" >&2
+  exit 1
+fi
 capture visibility unknown
+jq -e --slurpfile policy "$output/policy.json" '.reasons as $actual |
+  [$policy[0].deployments[] as $name | ["cannot get Deployment", "cannot list ReplicaSets", "cannot list Pods"][] |
+   "deployment/\($name): \(.) (Forbidden)"] - $actual |
+  if length == 0 then true else error("Missing RBAC evidence: " + join(", ")) end' \
+  "$output/visibility.result.json" >/dev/null
 
 # An earlier bundle remains independently verifiable for its observation window.
 verify "$output/closed.dsse.json" "$output/collector.pub.pem" | jq -e '.state == "closed"' >/dev/null
