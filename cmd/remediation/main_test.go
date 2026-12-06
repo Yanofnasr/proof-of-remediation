@@ -72,8 +72,19 @@ func TestOfflineCLI(t *testing.T) {
 	pin := fmt.Sprintf("%x", sha256.Sum256(bom))
 	sbomPath := write(pin+".json", bom)
 	p := proof.Policy{Advisory: "LOCAL-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60, Artifacts: map[string]string{digest: "sha256:" + pin}}
+	otherImage := "sha256:" + strings.Repeat("b", 64)
+	largeBOM := append(bytes.Repeat([]byte(" "), 16<<20), bom...)
+	largePin := fmt.Sprintf("%x", sha256.Sum256(largeBOM))
+	write(largePin+".json", largeBOM)
+	p.Artifacts[otherImage] = "sha256:" + largePin
+	workload := func(name, image string) proof.Workload {
+		pod := proof.Pod{Name: name + "-1", UID: name + "-pod", Expected: []string{"app"},
+			Containers: []proof.Container{{Name: "app", Digest: image}}}
+		return proof.Workload{Name: name, UID: name, Desired: 1, Pods: []proof.Pod{pod}}
+	}
 	now := time.Now().UTC()
-	s := proof.Snapshot{ClusterUID: p.ClusterUID, Namespace: p.Namespace, StartedAt: now, ObservedAt: now, Workloads: []proof.Workload{{Name: "worker", UID: "work", Desired: 1, Pods: []proof.Pod{{Name: "worker-1", UID: "pod", Expected: []string{"app"}, Containers: []proof.Container{{Name: "app", Digest: digest}}}}}}}
+	s := proof.Snapshot{ClusterUID: p.ClusterUID, Namespace: p.Namespace, StartedAt: now, ObservedAt: now,
+		Workloads: []proof.Workload{workload("worker", digest), workload("api", otherImage)}}
 	data, err := attest.Sign(s, private)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +108,49 @@ func TestOfflineCLI(t *testing.T) {
 		}
 	}
 	verify("closed")
+	t.Run("oversized SBOM fails when its workload enters scope", func(t *testing.T) {
+		broader := p
+		broader.Deployments = []string{"worker", "api"}
+		policy, err := json.Marshal(broader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		both := write("both.json", policy)
+		for _, command := range []string{"verify", "replay"} {
+			args := []string{command, "--policy", both, "--bundle", bundle, "--sboms", dir, "--key", filepath.Join(dir, "public")}
+			if err := run(t.Context(), args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "exceeds") {
+				t.Fatalf("%s should enforce the in-scope SBOM size limit, got %v", command, err)
+			}
+		}
+		for _, tc := range []struct {
+			name, reason string
+			change       func(*proof.Snapshot)
+		}{
+			{"wrong cluster", "differs from policy", func(s *proof.Snapshot) { s.ClusterUID = "other" }},
+			{"wrong namespace", "differs from policy", func(s *proof.Snapshot) { s.Namespace = "other" }},
+			{"stale", "freshness window", func(s *proof.Snapshot) { s.StartedAt = now.Add(-time.Hour) }},
+			{"future", "in the future", func(s *proof.Snapshot) { s.ObservedAt = now.Add(time.Hour) }},
+			{"inverted", "inverted", func(s *proof.Snapshot) { s.ObservedAt = s.StartedAt.Add(-time.Second) }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				invalid := s
+				tc.change(&invalid)
+				signed, err := attest.Sign(invalid, private)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var output bytes.Buffer
+				args := []string{"verify", "--policy", both, "--bundle", write("ineligible.json", signed), "--sboms", dir, "--key", filepath.Join(dir, "public")}
+				if err := run(t.Context(), args, &output, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				var result proof.Result
+				if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.State != "unknown" || !strings.Contains(strings.Join(result.Reasons, " "), tc.reason) {
+					t.Fatalf("got %s, %v; want unknown due to %s", output.String(), err, tc.reason)
+				}
+			})
+		}
+	})
 	s.StartedAt, s.ObservedAt = now.Add(-time.Hour), now.Add(-time.Hour)
 	expired, err := attest.Sign(s, private)
 	if err != nil {
@@ -116,6 +170,7 @@ func TestOfflineCLI(t *testing.T) {
 	if err := json.Unmarshal(archived.Bytes(), &report); err != nil || report.State != "" || report.Decision.State != "closed" {
 		t.Fatal(archived.String(), err)
 	}
+
 	s.ObservedAt = now.Add(time.Hour)
 	future, err := attest.Sign(s, private)
 	if err != nil {

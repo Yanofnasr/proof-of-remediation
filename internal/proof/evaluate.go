@@ -78,12 +78,7 @@ func ValidatePolicy(p Policy) error {
 	return nil
 }
 
-// Evaluate applies the verifier's policy and clock to authenticated observations.
-// An unusable policy or evaluation failure is an error. Evidence gaps are verdicts.
-func Evaluate(p Policy, s Snapshot, boms map[string][]byte, now time.Time) (Result, error) {
-	if err := ValidatePolicy(p); err != nil {
-		return Result{}, err
-	}
+func snapshotIssues(p Policy, s Snapshot, now time.Time) ([]string, bool) {
 	invalid := []string{}
 	if s.ClusterUID != p.ClusterUID || s.Namespace != p.Namespace {
 		invalid = append(invalid, "snapshot cluster or namespace differs from policy")
@@ -94,10 +89,25 @@ func Evaluate(p Policy, s Snapshot, boms map[string][]byte, now time.Time) (Resu
 	} else if now.Sub(s.StartedAt) > time.Duration(p.MaxAgeSeconds)*time.Second {
 		invalid = append(invalid, "snapshot exceeds the policy freshness window")
 	}
+	return invalid, intervalValid
+}
 
+// Evaluate applies the reviewer's policy to authenticated observations.
+// readSBOM receives a trusted document digest and returns nil bytes for an absent document.
+func Evaluate(p Policy, s Snapshot, readSBOM func(string) ([]byte, error), clock func() time.Time) (Result, error) {
+	if err := ValidatePolicy(p); err != nil {
+		return Result{}, err
+	}
+	invalid, intervalValid := snapshotIssues(p, s, clock())
 	affected, gaps := []string{}, []string{}
 	if len(invalid) == 0 {
-		affected, gaps = observations(p, s.Workloads, boms)
+		var err error
+		affected, gaps, err = observations(p, s.Workloads, readSBOM)
+		if err != nil {
+			return Result{}, err
+		}
+		// Loading and checking package evidence can cross the freshness deadline.
+		invalid, intervalValid = snapshotIssues(p, s, clock())
 	}
 	query, err := decisionQuery()
 	if err != nil {
@@ -133,7 +143,7 @@ func Evaluate(p Policy, s Snapshot, boms map[string][]byte, now time.Time) (Resu
 	return result, nil
 }
 
-func observations(p Policy, workloads []Workload, boms map[string][]byte) ([]string, []string) {
+func observations(p Policy, workloads []Workload, readSBOM func(string) ([]byte, error)) ([]string, []string, error) {
 	affected, gaps := []string{}, []string{}
 	scoped := make(map[string]bool)
 	for _, name := range p.Deployments {
@@ -187,10 +197,19 @@ func observations(p Policy, workloads []Workload, boms map[string][]byte) ([]str
 					gaps = append(gaps, containerPath+": duplicate container status")
 				}
 				seen[c.Name] = true
-				check, ok := checks[c.Digest]
+				pin := p.Artifacts[c.Digest]
+				check, ok := checks[pin]
 				if !ok {
-					check = checkPackage(p, c.Digest, boms[c.Digest])
-					checks[c.Digest] = check
+					var data []byte
+					if pin != "" {
+						var err error
+						data, err = readSBOM(pin)
+						if err != nil {
+							return nil, nil, err
+						}
+					}
+					check = checkPackage(p, pin, data)
+					checks[pin] = check
 				}
 				if check.affected {
 					affected = append(affected, fmt.Sprintf("%s: %s contains affected %s %s", containerPath, c.Digest, p.Package, p.AffectedVersion))
@@ -211,5 +230,5 @@ func observations(p Policy, workloads []Workload, boms map[string][]byte) ([]str
 			gaps = append(gaps, "deployment/"+name+": missing deployment observation")
 		}
 	}
-	return affected, gaps
+	return affected, gaps, nil
 }

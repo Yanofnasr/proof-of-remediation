@@ -27,8 +27,32 @@ func inventory(version string) string {
 }
 
 func pinned(p *Policy, boms map[string][]byte, content string) {
-	boms[image] = []byte(content)
-	p.Artifacts[image] = fmt.Sprintf("sha256:%x", sha256.Sum256(boms[image]))
+	pin := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(content)))
+	p.Artifacts[image] = pin
+	boms[pin] = []byte(content)
+}
+
+func evaluateWithFixtures(p Policy, s Snapshot, documents map[string][]byte, now time.Time) (Result, error) {
+	return Evaluate(p, s, func(pin string) ([]byte, error) { return documents[pin], nil }, func() time.Time { return now })
+}
+
+func TestFreshnessAfterReadingEvidence(t *testing.T) {
+	p, s, documents, now := scenario()
+	otherImage := "sha256:" + strings.Repeat("a", 64)
+	p.Artifacts[otherImage] = p.Artifacts[image]
+	pod := &s.Workloads[0].Pods[0]
+	pod.Expected = append(pod.Expected, "sidecar")
+	pod.Containers = append(pod.Containers, Container{Name: "sidecar", Digest: otherImage})
+	calls := 0
+	read := func(pin string) ([]byte, error) {
+		calls++
+		now = now.Add(time.Hour)
+		return documents[pin], nil
+	}
+	result, err := Evaluate(p, s, read, func() time.Time { return now })
+	if err != nil || calls != 1 || result.State != "unknown" || !strings.Contains(strings.Join(result.Reasons, " "), "freshness window") {
+		t.Fatalf("got %+v after %d reads, %v", result, calls, err)
+	}
 }
 
 func scenario() (Policy, Snapshot, map[string][]byte, time.Time) {
@@ -91,8 +115,8 @@ func TestDecisions(t *testing.T) {
 		{"future snapshot", "unknown", "future", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.ObservedAt = s.ObservedAt.Add(time.Nanosecond) }},
 		{"inverted interval", "unknown", "inverted", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.ObservedAt = s.StartedAt.Add(-time.Second) }},
 		{"unsigned artifact mapping", "unknown", "no trusted SBOM", func(p *Policy, _ *Snapshot, _ map[string][]byte) { delete(p.Artifacts, image) }},
-		{"absent SBOM", "unknown", "SBOM is missing", func(_ *Policy, _ *Snapshot, b map[string][]byte) { delete(b, image) }},
-		{"altered SBOM", "unknown", "differ from trusted pin", func(_ *Policy, _ *Snapshot, b map[string][]byte) { b[image] = []byte(inventory("1.0")) }},
+		{"absent SBOM", "unknown", "SBOM is missing", func(p *Policy, _ *Snapshot, b map[string][]byte) { delete(b, p.Artifacts[image]) }},
+		{"altered SBOM", "unknown", "differ from trusted pin", func(p *Policy, _ *Snapshot, b map[string][]byte) { b[p.Artifacts[image]] = []byte(inventory("1.0")) }},
 		{"unrecognized version", "unknown", "unrecognized", func(p *Policy, _ *Snapshot, b map[string][]byte) { pinned(p, b, inventory("2.0")) }},
 		{"affected beats partial coverage", "open", "worker-1 container/main", func(p *Policy, s *Snapshot, b map[string][]byte) {
 			s.Workloads[0].Gaps = []string{"list incomplete"}
@@ -109,14 +133,14 @@ func TestDecisions(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(&p, &s, b)
 			}
-			result, err := Evaluate(p, s, b, now)
+			result, err := evaluateWithFixtures(p, s, b, now)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if result.Advisory != p.Advisory || result.State != tc.state || !strings.Contains(strings.Join(result.Reasons, "\n"), tc.reason) || !slices.IsSorted(result.Reasons) {
 				t.Fatalf("got %+v, want %s containing %q", result, tc.state, tc.reason)
 			}
-			again, err := Evaluate(p, s, b, now)
+			again, err := evaluateWithFixtures(p, s, b, now)
 			if err != nil || !reflect.DeepEqual(result, again) {
 				t.Fatalf("unstable decision: %+v, %v", again, err)
 			}
@@ -151,7 +175,7 @@ func TestCycloneDXProfile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, s, b, now := scenario()
 			pinned(&p, b, `{"bomFormat":"CycloneDX","specVersion":"1.6",`+tc.fields+"}")
-			got, err := Evaluate(p, s, b, now)
+			got, err := evaluateWithFixtures(p, s, b, now)
 			if err != nil || got.State != tc.state {
 				t.Fatalf("got %+v, %v; want %s", got, err, tc.state)
 			}
@@ -214,7 +238,7 @@ func TestScopedInventoryEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, s, b, now := scenario()
 			pinned(&p, b, `{"bomFormat":"CycloneDX","specVersion":"1.6",`+tc.fields+"}")
-			r, err := Evaluate(p, s, b, now)
+			r, err := evaluateWithFixtures(p, s, b, now)
 			if err != nil || r.State != tc.state {
 				t.Fatalf("got %+v, %v; want %s", r, err, tc.state)
 			}
@@ -256,7 +280,7 @@ func TestInstallationEvidence(t *testing.T) {
 				for version, want := range map[string]string{p.FixedVersion: tc.fixed, p.AffectedVersion: tc.affected} {
 					doc := fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":%q,"components":[%s]}`, tc.spec, library(version, fields...))
 					pinned(&p, b, doc)
-					got, err := Evaluate(p, s, b, now)
+					got, err := evaluateWithFixtures(p, s, b, now)
 					if err != nil || got.State != want {
 						t.Errorf("version %s: got %s, %v; want %s", version, got.State, err, want)
 					}
@@ -272,7 +296,7 @@ func TestOccurrenceSpecVersions(t *testing.T) {
 		t.Run(tc.spec, func(t *testing.T) {
 			p, s, b, now := scenario()
 			pinned(&p, b, fmt.Sprintf(document, tc.spec))
-			r, err := Evaluate(p, s, b, now)
+			r, err := evaluateWithFixtures(p, s, b, now)
 			if err != nil || r.State != tc.state {
 				t.Fatalf("got %+v, %v; want %s", r, err, tc.state)
 			}
@@ -292,7 +316,7 @@ func TestInvalidPolicy(t *testing.T) {
 	} {
 		p, s, b, now := scenario()
 		fn(&p)
-		if _, err := Evaluate(p, s, b, now); err == nil {
+		if _, err := evaluateWithFixtures(p, s, b, now); err == nil {
 			t.Fatalf("accepted invalid policy %+v", p)
 		}
 	}
@@ -301,7 +325,7 @@ func TestInvalidPolicy(t *testing.T) {
 func TestDecisionScopeAndTimes(t *testing.T) {
 	p, s, b, now := scenario()
 	for _, clock := range []time.Time{now, now.Add(time.Hour)} {
-		r, err := Evaluate(p, s, b, clock)
+		r, err := evaluateWithFixtures(p, s, b, clock)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +334,7 @@ func TestDecisionScopeAndTimes(t *testing.T) {
 		}
 	}
 	s.ObservedAt = s.StartedAt.Add(-time.Hour)
-	r, err := Evaluate(p, s, b, now)
+	r, err := evaluateWithFixtures(p, s, b, now)
 	if err != nil || !r.StartedAt.IsZero() || !r.ObservedAt.IsZero() || !r.ValidUntil.IsZero() {
 		t.Fatalf("invalid interval reported: %+v, %v", r, err)
 	}
@@ -319,7 +343,7 @@ func TestDecisionScopeAndTimes(t *testing.T) {
 func TestUnreadableDeploymentDoesNotReportZeroDesiredReplicas(t *testing.T) {
 	p, s, boms, now := scenario()
 	s.Workloads = []Workload{{Name: "worker", Gaps: []string{"cannot get Deployment (Forbidden)"}}}
-	r, err := Evaluate(p, s, boms, now)
+	r, err := evaluateWithFixtures(p, s, boms, now)
 	if err != nil || r.State != "unknown" || strings.Contains(strings.Join(r.Reasons, " "), "0 desired") {
 		t.Fatalf("unreadable replica target: %+v, %v", r, err)
 	}

@@ -254,7 +254,7 @@ func TestSecondPassDeadlinePreservesEvidenceAndPreventsClosure(t *testing.T) {
 			if len(s.Workloads) != 1 || !strings.Contains(strings.Join(s.Workloads[0].Gaps, " "), "deadline") {
 				t.Fatalf("missing collection deadline gap: %+v", s)
 			}
-			result, err := proof.Evaluate(p, s, map[string][]byte{tc.digest: bom}, s.ObservedAt)
+			result, err := proof.Evaluate(p, s, func(string) ([]byte, error) { return bom, nil }, func() time.Time { return s.ObservedAt })
 			if err != nil || result.State != tc.want {
 				t.Fatalf("got %+v, %v; want %s", result, err, tc.want)
 			}

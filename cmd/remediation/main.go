@@ -194,38 +194,27 @@ func loadPolicy(path string) (proof.Policy, error) {
 }
 
 func decide(p proof.Policy, s proof.Snapshot, dir string, asOf time.Time) (proof.Result, error) {
-	// Only read SBOMs for observed images with trusted pins. Reuse shared documents across image identities.
-	boms, documents := map[string][]byte{}, map[string][]byte{}
 	total := 0
-	for _, w := range s.Workloads {
-		for _, pod := range w.Pods {
-			for _, c := range pod.Containers {
-				pin, ok := p.Artifacts[c.Digest]
-				if !ok {
-					continue
-				}
-				data, seen := documents[pin]
-				if !seen {
-					name := strings.TrimPrefix(pin, "sha256:") + ".json"
-					var err error
-					data, err = readLimited(filepath.Join(dir, name), 16<<20)
-					if err != nil && !errors.Is(err, os.ErrNotExist) {
-						return proof.Result{}, err
-					}
-					total += len(data)
-					if total > 128<<20 {
-						return proof.Result{}, errors.New("SBOM input exceeds 128 MiB")
-					}
-					documents[pin] = data
-				}
-				boms[c.Digest] = data
-			}
+	readSBOM := func(pin string) ([]byte, error) {
+		name := strings.TrimPrefix(pin, "sha256:") + ".json"
+		data, err := readLimited(filepath.Join(dir, name), 16<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		total += len(data)
+		if total > 128<<20 {
+			return nil, errors.New("SBOM input exceeds 128 MiB")
+		}
+		return data, nil
 	}
-	if asOf.IsZero() {
-		asOf = time.Now().UTC()
+	clock := time.Now
+	if !asOf.IsZero() {
+		clock = func() time.Time { return asOf }
 	}
-	return proof.Evaluate(p, s, boms, asOf)
+	return proof.Evaluate(p, s, readSBOM, clock)
 }
 
 func signTo(s proof.Snapshot, key []byte, path string) error {

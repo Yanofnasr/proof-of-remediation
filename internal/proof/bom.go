@@ -71,9 +71,8 @@ type packageCheck struct {
 	gap      string
 }
 
-func checkPackage(p Policy, image string, data []byte) packageCheck {
-	pin, ok := p.Artifacts[image]
-	if !ok {
+func checkPackage(p Policy, pin string, data []byte) packageCheck {
+	if pin == "" {
 		return packageCheck{gap: "runtime image has no trusted SBOM pin"}
 	}
 	if len(data) == 0 {
