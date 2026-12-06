@@ -41,9 +41,6 @@ func Collect(ctx context.Context, client kubernetes.Interface, p proof.Policy) (
 	}
 	first := read(ctx, client, p)
 	last := read(ctx, client, p)
-	if err := ctx.Err(); err != nil {
-		return proof.Snapshot{}, err
-	}
 	for i, current := range last {
 		prior := first[i]
 		if !reflect.DeepEqual(prior, current) {
@@ -74,6 +71,15 @@ func Collect(ctx context.Context, client kubernetes.Interface, p proof.Policy) (
 		out.Workloads = append(out.Workloads, current.work)
 	}
 	out.ObservedAt = time.Now().UTC()
+	switch ctx.Err() {
+	case context.Canceled:
+		return proof.Snapshot{}, context.Canceled
+	case context.DeadlineExceeded:
+		// A timeout limits coverage but does not erase images already observed.
+		for i := range out.Workloads {
+			out.Workloads[i].Gaps = append(out.Workloads[i].Gaps, "collection deadline exceeded")
+		}
+	}
 	return out, nil
 }
 

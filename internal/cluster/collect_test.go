@@ -2,9 +2,13 @@ package cluster
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Yanofnasr/proof-of-remediation/internal/proof"
 	appsv1 "k8s.io/api/apps/v1"
@@ -208,5 +212,83 @@ func TestPreservePositiveEvidenceOnDigestChangeOrDisappearance(t *testing.T) {
 		if len(w.Gaps) == 0 || !seen[oldDigest] || (move != "removed" && !seen[newDigest]) {
 			t.Fatalf("%s discarded interval evidence: %+v", move, w)
 		}
+	}
+}
+
+func TestSecondPassDeadlinePreservesEvidenceAndPreventsClosure(t *testing.T) {
+	for _, tc := range []struct{ version, digest, want string }{
+		{"1.0", oldDigest, "open"},
+		{"1.1", newDigest, "unknown"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			p := scope()
+			p.Advisory, p.Package, p.AffectedVersion, p.FixedVersion = "DEMO-1", "pkg:npm/widget", "1.0", "1.1"
+			p.MaxAgeSeconds = 120
+			bom := []byte(fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"widget","type":"library","version":%q,"purl":%q}]}`, tc.version, p.Package+"@"+tc.version))
+			p.Artifacts = map[string]string{tc.digest: fmt.Sprintf("sha256:%x", sha256.Sum256(bom))}
+			var s proof.Snapshot
+			synctest.Test(t, func(t *testing.T) {
+				ns, d, rs, pod := objects()
+				pod.Status.ContainerStatuses[0].ImageID = tc.digest
+				client := fake.NewSimpleClientset(ns, d, rs, pod)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				calls := 0
+				client.PrependReactor("list", "pods", func(ktest.Action) (bool, runtime.Object, error) {
+					calls++
+					if calls == 2 {
+						<-ctx.Done()
+						if tc.want == "open" {
+							return true, nil, ctx.Err()
+						}
+						// A response can arrive as the collection budget expires.
+					}
+					return false, nil, nil
+				})
+				var err error
+				s, err = Collect(ctx, client, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+			if len(s.Workloads) != 1 || !strings.Contains(strings.Join(s.Workloads[0].Gaps, " "), "deadline") {
+				t.Fatalf("missing collection deadline gap: %+v", s)
+			}
+			result, err := proof.Evaluate(p, s, map[string][]byte{tc.digest: bom}, s.ObservedAt)
+			if err != nil || result.State != tc.want {
+				t.Fatalf("got %+v, %v; want %s", result, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUserCancellationDiscardsCollection(t *testing.T) {
+	ns, d, rs, pod := objects()
+	client := fake.NewSimpleClientset(ns, d, rs, pod)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	client.PrependReactor("list", "pods", func(ktest.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 2 {
+			cancel()
+			return true, nil, ctx.Err()
+		}
+		return false, nil, nil
+	})
+	s, err := Collect(ctx, client, scope())
+	if !errors.Is(err, context.Canceled) || s.ClusterUID != "" || len(s.Workloads) != 0 {
+		t.Fatalf("user cancellation produced %+v, %v", s, err)
+	}
+}
+
+func TestDeadlineWithoutClusterIdentityIsAnError(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("get", "namespaces", func(ktest.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+	s, err := Collect(context.Background(), client, scope())
+	if !errors.Is(err, context.DeadlineExceeded) || s.ClusterUID != "" || len(client.Actions()) != 1 {
+		t.Fatalf("unverified cluster produced %+v, %v", s, err)
 	}
 }
