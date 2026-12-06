@@ -54,3 +54,18 @@ jobs:
           cosign verify-blob-attestation --key collector.pub.pem --insecure-ignore-tlog \
             --bundle "$RUNNER_TEMP/closed.sigstore.json" --digestAlg sha256 --digest "${image#sha256:}" \
             --type https://github.com/Yanofnasr/proof-of-remediation/attestations/runtime-observation/v1
+
+      - name: Publish evidence for offline replay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remediation-evidence
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/demo-evidence/collector.pub.pem
+            ${{ runner.temp }}/demo-evidence/policy.json
+            ${{ runner.temp }}/demo-evidence/npm-releases.json
+            ${{ runner.temp }}/demo-evidence/*.dsse.json
+            ${{ runner.temp }}/demo-evidence/*.result.json
+            ${{ runner.temp }}/demo-evidence/sboms/*.json
+            ${{ runner.temp }}/demo-evidence/watch.jsonl
+            ${{ runner.temp }}/demo-evidence/watch/*.dsse.json

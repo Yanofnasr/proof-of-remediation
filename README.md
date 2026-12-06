@@ -17,7 +17,7 @@ Read the [case study from a live run](docs/case-study.md) or inspect the [archit
 
 ## Run the demo
 
-On Linux x86-64, use a running Docker engine, Bash 4+, GNU coreutils, Make, Python 3, curl, jq, tar and Go with automatic toolchain selection enabled. The first run installs checksum-pinned kind, kubectl and Syft binaries under `bin/tools`, downloads the Kubernetes node image and fetches two integrity-pinned npm tarballs. Other Linux architectures require compatible native tools on `PATH`. The Go toolchain and module versions are in [go.mod](go.mod).
+On Linux x86-64, use a running Docker engine, Bash 4+, GNU coreutils, Make, Python 3, curl, jq, tar and Go with automatic toolchain selection enabled. The race tests in `make check` also require cgo and a C compiler such as GCC. The first demo run installs checksum-pinned kind, kubectl and Syft binaries under `bin/tools`, downloads the Kubernetes node image and fetches two integrity-pinned npm tarballs. Other Linux architectures require compatible native tools on `PATH`. The Go toolchain and module versions are in [go.mod](go.mod).
 
 ```sh
 make check
@@ -41,6 +41,8 @@ bin/remediation verify \
 The JSON result contains the advisory, cluster, namespace, named Deployments, observation interval, freshness deadline, state and reasons. A fresh closure becomes `unknown` when its evidence expires. The signature remains independently checkable. Under the demo policy, freshness lasts 15 minutes from the start of collection.
 
 To reconstruct the historical closure after the deadline, use the same inputs with `bin/remediation replay` in place of `bin/remediation verify`. The output labels the historical result as `decisionAtObservation` and includes `asOf`. Replay uses the signed end of collection and the supplied policy.
+
+To replay a CI run, download its `remediation-evidence` artifact from the successful workflow run, extract it into an empty `demo-output/` directory, and build the verifier from that run's commit with `make build`. Use the replay command above for each signed bundle. The bundled public key and policy reproduce the demo's trust choices.
 
 A successfully evaluated `open`, `closed` or `unknown` decision exits zero. Invalid signatures, invalid inputs and operational failures exit nonzero. An automation that requires closure must check both command success and the state. This Bash pipeline enforces closure.
 
