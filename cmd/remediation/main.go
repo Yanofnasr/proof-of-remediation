@@ -32,7 +32,7 @@ const usage = `Usage: remediation <command> [flags]
   verify   Authenticate and evaluate a saved observation offline
   replay   Reconstruct a historical decision at the signed observation time
   watch    Reconcile on Kubernetes changes and at regular intervals
-
+  metrics  Recompute historical metrics from signed bundles supplied as arguments
 
 Run remediation <command> -h for flags.`
 
@@ -72,6 +72,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		case "verify", "replay":
 			fs.BoolVar(&legacy, "legacy", false, "allow only v1 observations without a bound policy or decision")
 			fs.StringVar(&bundlePath, "bundle", "", "signed DSSE envelope")
+		case "metrics":
+		// Positional paths are authenticated individually before aggregation.
 		default:
 			return fmt.Errorf("unknown command %q\n%s", cmd, usage)
 		}
@@ -87,7 +89,10 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
+	if cmd == "metrics" && (fs.NArg() == 0 || fs.NArg() > 10000) {
+		return errors.New("metrics requires 1 to 10000 evidence paths")
+	}
+	if cmd != "metrics" && fs.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	var missing string
@@ -128,6 +133,24 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	key, err := readLimited(keyPath, 16<<10)
 	if err != nil {
 		return err
+	}
+	if cmd == "metrics" {
+		results := make([]proof.Result, 0, fs.NArg())
+		for _, name := range fs.Args() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			result, err := checkBundle(p, key, name, sbomDir, true, false)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			results = append(results, result)
+		}
+		summary, err := proof.Summarize(results)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(summary)
 	}
 	if cmd == "verify" || cmd == "replay" {
 		result, err := checkBundle(p, key, bundlePath, sbomDir, cmd == "replay", legacy)

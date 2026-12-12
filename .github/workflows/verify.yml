@@ -67,5 +67,6 @@ jobs:
             ${{ runner.temp }}/demo-evidence/*.dsse.json
             ${{ runner.temp }}/demo-evidence/*.result.json
             ${{ runner.temp }}/demo-evidence/sboms/*.json
+            ${{ runner.temp }}/demo-evidence/metrics.json
             ${{ runner.temp }}/demo-evidence/watch.jsonl
             ${{ runner.temp }}/demo-evidence/watch/*.dsse.json

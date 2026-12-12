@@ -70,6 +70,16 @@ After confirming cluster identity, the watcher opens Pod and ReplicaSet streams 
 
 Subscription, change and disconnect notifications queue at most one pending reconciliation. Each run repeats both inventory passes. The event payload never establishes a verdict. The periodic timer bounds the wait after each run even when watches are denied. A failed cluster identity check produces an unsigned diagnostic, so the signed history alone cannot measure that outage. Restart with the new policy when a revision changes.
 
+### Metrics
+
+`metrics` authenticates and replays each supplied v2 bundle. It sorts by observation end, collapses duplicate decisions and rejects conflicting decisions at the same time. One report covers one policy digest. No interval extends past the last observation.
+
+- An episode starts at the first `open` and ends at the next `verified`. An intervening `unknown` keeps the clock running. The first duration and mean are null until at least one episode completes.
+- A new episode after a verification is a regression. Regression seconds include unresolved time through the end of the window. An outstanding episode is reported separately from the mean.
+- Unknown seconds include explicit uncertainty and time past the last verdict's expiry until the next observation. This interval can overlap a regression.
+
+These are elapsed observation times. Sampling gaps and omitted bundles can conceal activity. Signatures protect individual records, while history completeness requires an independently maintained sequence or log.
+
 ### Package installation evidence
 
 The verifier checks the root component and nested inventory in CycloneDX JSON 1.4 through 1.6. Library type, component name, group, version and versioned PURL must agree. Every matching entry needs its own installation path, whether its scope is required, optional, excluded or omitted. A parent or sibling cannot supply that path.

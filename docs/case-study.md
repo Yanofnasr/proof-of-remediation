@@ -15,7 +15,8 @@ The collector read the four Pods through a Kubernetes identity with read-only pe
 | The worker's digest mapped to `pkg:npm/react-server-dom-webpack@19.2.8`. The other three replicas mapped to 19.2.9. | Open. The reason identified the affected worker Pod and container. |
 | After updating the worker, all four replicas mapped to 19.2.9. Two successive inventories agreed. | Closed within the observation's freshness window. |
 | A real Deployment rollback restored the worker's old digest under a new Pod UID. | Open again. The watcher recorded the change without being told which decision to expect. |
-| After another patch, workload read permissions were revoked. The collector could still identify the cluster. | Unknown. A signed observation recorded which inventory reads were forbidden. |
+| The worker returned to 19.2.9 and fresh evidence covered all four replicas. | Verified again. The regression ended at this observation. |
+| Workload read permissions were revoked. The collector could still identify the cluster. | Unknown. A signed observation recorded which inventory reads were forbidden. |
 
 The watcher first verified the patched rollout. Its periodic interval was two minutes. The test allowed one minute for an event-triggered open decision and independently verified the resulting bundle. During a rollout, the watcher may see an unsettled Deployment before it can identify the affected image.
 

@@ -11,7 +11,8 @@ Both images contain the actual upstream package. The fixture verifies the regist
 | The fixed image ships while one worker still runs version 19.2.8 | **Open** | The result names the Deployment, Pod, container and affected image digest |
 | The worker moves to 19.2.9 | **Verified** | Fresh observations and pinned SBOMs account for all four replicas |
 | Kubernetes rolls the worker back | **Open** | The running watcher sees the reintroduced image and publishes new signed evidence |
-| Workload read access is revoked after the worker is patched again | **Unknown** | The collector can establish cluster identity but cannot prove workload coverage |
+| The worker is patched again | **Verified** | A fresh collection establishes recovery from the regression |
+| Workload read access is revoked | **Unknown** | The collector can establish cluster identity but cannot prove workload coverage |
 
 Read the [case study from a live run](docs/case-study.md) or inspect the [architecture diagram and trust boundaries](docs/architecture.md).
 
@@ -24,7 +25,7 @@ make check
 DEMO_OUTPUT="$PWD/demo-output" make demo
 ```
 
-Choose a new output directory for each run. The demo creates and removes its own kind cluster, temporary kubeconfigs and private signing key. It uses a short-lived, read-only identity for collection. Saved evidence includes the public key, policy, upstream release pins, content-addressed SBOMs, four signed observations, their decisions and a recording of the watcher's decisions. With `DEMO_OUTPUT` unset, the script prints the temporary evidence directory it created.
+Choose a new output directory for each run. The demo creates and removes its own kind cluster, temporary kubeconfigs and private signing key. It uses a short-lived, read-only identity for collection. Saved evidence includes the public key, policy, upstream release pins, content-addressed SBOMs, five signed checkpoints, watcher observations and recomputed metrics. With `DEMO_OUTPUT` unset, the script prints the temporary evidence directory it created.
 
 ## Verify the closure independently
 
@@ -54,6 +55,16 @@ bin/remediation verify --key demo-output/collector.pub.pem \
   --policy demo-output/policy.json --sboms demo-output/sboms \
   --bundle demo-output/verified.dsse.json | jq -e '.state == "verified"'
 ```
+
+## Measure remediation and regression
+
+```sh
+bin/remediation metrics --key demo-output/collector.pub.pem \
+  --policy demo-output/policy.json --sboms demo-output/sboms \
+  demo-output/*.dsse.json demo-output/watch/*.dsse.json
+```
+
+Each input must pass historical verification under one key and one versioned policy. The report counts completed episodes, outstanding work, regressions and time without sufficient evidence. Its mean covers completed episodes in the supplied history. Missing observations can bias it. See [metric definitions and limits](docs/architecture.md#metrics).
 
 ## Collect and reconcile
 

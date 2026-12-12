@@ -167,6 +167,7 @@ stop_watch
 jq -es 'any(.[]; .trigger == "event" and .state == "open")' "$output/watch.jsonl" >/dev/null
 ns set image deployment/worker "service=$fixed_image"
 settle worker
+capture restored verified
 ns delete rolebinding runtime-reader
 deadline=$((SECONDS + 30))
 while kubectl --context "$context" --kubeconfig "$work/reader.kubeconfig" --request-timeout=3s \
@@ -198,5 +199,10 @@ jq '.payload |= (@base64d | fromjson | .predicate.namespace="edited" | tojson | 
 if verify "$work/edited.dsse.json" "$output/collector.pub.pem" >/dev/null 2>&1; then
   echo "Unexpected acceptance of altered observations" >&2; exit 1
 fi
-echo "Verified partial=open, verified=verified, rollback=open, visibility=unknown."
+# Only authenticated, independently replayed observations enter the metrics.
+"$cli" metrics --key "$output/collector.pub.pem" --policy "$output/policy.json" --sboms "$output/sboms" \
+  "$output"/*.dsse.json "$output"/watch/*.dsse.json > "$output/metrics.json"
+jq -e '.completedEpisodes == 2 and .regressions == 1 and .outstanding == false and
+  .lastState == "unknown" and .meanTimeToVerifiedRemediationSeconds > 0' "$output/metrics.json" >/dev/null
+echo "Verified partial=open, verified=verified, rollback=open, restored=verified, visibility=unknown."
 echo "Offline evidence retained in $output"

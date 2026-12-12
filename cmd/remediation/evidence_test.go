@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +113,22 @@ func TestBoundEvidence(t *testing.T) {
 	}
 	if _, err := checkBundle(p, public, old, dir, true, false); err == nil {
 		t.Fatal("silent downgrade to v1")
+	}
+	policyData, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"metrics", "--policy", write("policy.json", policyData), "--key", write("public", public), "--sboms", dir, path, path}
+	var out bytes.Buffer
+	if err := run(t.Context(), args, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var metrics proof.Metrics
+	if err := json.Unmarshal(out.Bytes(), &metrics); err != nil || metrics.Observations != 1 || metrics.LastState != "verified" {
+		t.Fatalf("metrics: %s %v", out.String(), err)
+	}
+	if err := run(t.Context(), append(args, old), io.Discard, io.Discard); err == nil {
+		t.Fatal("metrics accepted unbound evidence")
 	}
 	t.Run("a trusted signature cannot turn missing evidence into verification", func(t *testing.T) {
 		empty := t.TempDir()
