@@ -33,6 +33,14 @@ The policy identifies the cluster by the UID of its `kube-system` namespace. Wor
 
 The artifact map is a reviewer trust input. Each entry binds a runtime image digest to the SHA-256 of exact SBOM bytes. The demo obtains those associations while building and scanning each image, independently of cluster reads. A Kubernetes runtime may expose a manifest digest or a configuration digest. Only identities explicitly catalogued from the artifact can contribute package evidence. The demo uses single-platform images. Operators must provision equivalent trusted bindings for their runtime and platform.
 
+## Multi-platform OCI indexes
+
+When the observed ID is an index, list its SHA-256 digest in the policy's `indexes` array. Put the exact OCI index bytes in `sboms/<index-hex>.json`. Map each child manifest digest to its own SBOM pin in `artifacts`. A digest cannot appear in both places. If the runtime already supplies a platform manifest digest, use its direct binding.
+
+Only indexed observations require Kubernetes `get` on the assigned Nodes. Restrict that cluster-scoped permission with `resourceNames` where practical. The single-platform demo grants no Node permissions. Both passes check Node identity and derive the native platform from Node status. The collector signs the platform alongside the observed index ID.
+
+The verifier checks the index hash before selecting one unqualified Linux AMD64 or ARM64 image manifest. It never follows registry URLs. The supported profile requires an explicit OCI schema 2 index and image descriptors, valid digests and positive sizes. Missing Node access, ambiguous matches, unsupported variants and nested indexes leave a gap. This assumes native platform selection. For emulation or runtime overrides, require independently established child image identity. The reviewer supplies the child-to-SBOM bindings. The verifier does not fetch or rebuild image layers.
+
 ## Trust boundaries and time
 
 The reviewer chooses the public key and policy independently of the bundle. The collector is trusted to report the API honestly. The release evidence supplier is trusted to scan the correct artifact and inventory the component accurately. A valid signature authenticates the collector's claim. It cannot establish that the node, API, collector, scanner or signing key was uncompromised.
@@ -71,6 +79,7 @@ Mounted volumes, runtime file writes and code loaded into memory fall outside th
 ## Specifications
 
 - Kubernetes Deployment ownership and reconciliation. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+- Platform descriptors. [OCI image index](https://github.com/opencontainers/image-spec/blob/main/image-index.md)
 - Content-addressed image descriptors. [OCI image specification](https://github.com/opencontainers/image-spec/blob/main/descriptor.md)
 - Component inventory format. [CycloneDX specification](https://cyclonedx.org/specification/overview/)
 - Digest-bound statement subjects. [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)

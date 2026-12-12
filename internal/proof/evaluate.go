@@ -75,6 +75,13 @@ func ValidatePolicy(p Policy) error {
 			return fmt.Errorf("artifact pins must be lowercase SHA-256 digests with a sha256: prefix")
 		}
 	}
+	indexes := make(map[string]bool)
+	for _, index := range p.Indexes {
+		if !IsDigest(index) || indexes[index] || p.Artifacts[index] != "" {
+			return fmt.Errorf("OCI indexes must be unique SHA-256 digests without a direct SBOM pin")
+		}
+		indexes[index] = true
+	}
 	return nil
 }
 
@@ -93,7 +100,7 @@ func snapshotIssues(p Policy, s Snapshot, now time.Time) ([]string, bool) {
 }
 
 // Evaluate applies the reviewer's policy to authenticated observations.
-// readSBOM receives a trusted document digest and returns nil bytes for an absent document.
+// readSBOM receives a trusted SBOM or OCI index digest and returns nil bytes for an absent document.
 func Evaluate(p Policy, s Snapshot, readSBOM func(string) ([]byte, error), clock func() time.Time) (Result, error) {
 	if err := ValidatePolicy(p); err != nil {
 		return Result{}, err
@@ -151,6 +158,10 @@ func observations(p Policy, workloads []Workload, readSBOM func(string) ([]byte,
 	}
 	seenWorkloads, seenUIDs, seenPods := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	checks := map[string]packageCheck{}
+	indexes := make(indexCache, len(p.Indexes))
+	for _, index := range p.Indexes {
+		indexes[index] = nil
+	}
 	for _, w := range workloads {
 		if !scoped[w.Name] {
 			continue
@@ -197,12 +208,22 @@ func observations(p Policy, workloads []Workload, readSBOM func(string) ([]byte,
 					gaps = append(gaps, containerPath+": duplicate container status")
 				}
 				seen[c.Name] = true
-				pin := p.Artifacts[c.Digest]
+				manifest, gap, err := indexes.resolve(c, readSBOM)
+				if err != nil {
+					return nil, nil, err
+				}
+				if gap != "" {
+					gaps = append(gaps, fmt.Sprintf("%s: %s (%s)", containerPath, gap, c.Digest))
+					continue
+				}
+				if manifest != c.Digest {
+					containerPath += " index/" + c.Digest + " " + c.Platform
+				}
+				pin := p.Artifacts[manifest]
 				check, ok := checks[pin]
 				if !ok {
 					var data []byte
 					if pin != "" {
-						var err error
 						data, err = readSBOM(pin)
 						if err != nil {
 							return nil, nil, err
@@ -212,10 +233,10 @@ func observations(p Policy, workloads []Workload, readSBOM func(string) ([]byte,
 					checks[pin] = check
 				}
 				if check.affected {
-					affected = append(affected, fmt.Sprintf("%s: %s contains affected %s %s", containerPath, c.Digest, p.Package, p.AffectedVersion))
+					affected = append(affected, fmt.Sprintf("%s: %s contains affected %s %s", containerPath, manifest, p.Package, p.AffectedVersion))
 				}
 				if check.gap != "" {
-					gaps = append(gaps, fmt.Sprintf("%s: %s (%s)", containerPath, check.gap, c.Digest))
+					gaps = append(gaps, fmt.Sprintf("%s: %s (%s)", containerPath, check.gap, manifest))
 				}
 			}
 			for name := range expected {

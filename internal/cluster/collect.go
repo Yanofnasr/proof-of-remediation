@@ -159,6 +159,11 @@ func read(ctx context.Context, client kubernetes.Interface, p proof.Policy) []in
 		items[index].versions[rs.UID] = rs.ResourceVersion
 		owners[rs.UID] = setOwner{deployment: index, name: rs.Name}
 	}
+	indexes := make(map[string]bool, len(p.Indexes))
+	for _, digest := range p.Indexes {
+		indexes[digest] = true
+	}
+	nodes := make(map[string]nodePlatform)
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
@@ -178,8 +183,28 @@ func read(ctx context.Context, client kubernetes.Interface, p proof.Policy) []in
 		if owner.Kind != "ReplicaSet" || owner.APIVersion != "apps/v1" || !ok || owner.Name != set.name {
 			continue
 		}
-		items[set.deployment].versions[pod.UID] = pod.ResourceVersion
-		observePod(&items[set.deployment].work, pod)
+		item := &items[set.deployment]
+		item.versions[pod.UID] = pod.ResourceVersion
+		observed := observePod(&item.work, pod)
+		for i, c := range observed.Containers {
+			if !indexes[c.Digest] {
+				continue
+			}
+			name := pod.Spec.NodeName
+			node, ok := nodes[name]
+			if !ok {
+				node = readNodePlatform(ctx, client, name)
+				nodes[name] = node
+			}
+			if node.gap != "" {
+				item.work.Gaps = append(item.work.Gaps, pod.Name+"/"+c.Name+": "+node.gap)
+				continue
+			}
+			// Compare node identity and platform across passes, ignoring heartbeat changes.
+			item.versions[node.uid] = name
+			observed.Containers[i].Platform = node.platform
+		}
+		item.work.Pods = append(item.work.Pods, observed)
 	}
 	for i := range items {
 		w := &items[i].work
@@ -200,7 +225,7 @@ func settled(d *appsv1.Deployment) bool {
 		(st.TerminatingReplicas == nil || *st.TerminatingReplicas == 0)
 }
 
-func observePod(w *proof.Workload, pod *corev1.Pod) {
+func observePod(w *proof.Workload, pod *corev1.Pod) proof.Pod {
 	p := proof.Pod{Name: pod.Name, UID: string(pod.UID)}
 	if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
 		w.Gaps = append(w.Gaps, pod.Name+": Pod is terminating or not running")
@@ -238,7 +263,7 @@ func observePod(w *proof.Workload, pod *corev1.Pod) {
 	}
 	sort.Strings(p.Expected)
 	sort.Slice(p.Containers, func(i, j int) bool { return p.Containers[i].Name < p.Containers[j].Name })
-	w.Pods = append(w.Pods, p)
+	return p
 }
 
 var sha256ID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

@@ -5,6 +5,7 @@ import "time"
 
 // Policy is supplied independently by the reviewer. Digests use sha256:<hex>.
 type Policy struct {
+	Indexes         []string          `json:"indexes,omitempty"`
 	Advisory        string            `json:"advisory"`
 	ClusterUID      string            `json:"clusterUID"`
 	Namespace       string            `json:"namespace"`
@@ -37,8 +38,9 @@ type Pod struct {
 	Containers []Container `json:"containers"`
 }
 type Container struct {
-	Name   string `json:"name"`
-	Digest string `json:"digest"`
+	Platform string `json:"platform,omitempty"`
+	Name     string `json:"name"`
+	Digest   string `json:"digest"`
 }
 type Result struct {
 	Deployments []string  `json:"deployments"`
