@@ -35,7 +35,7 @@ jobs:
           ./scripts/install-tools.sh cosign
           echo "$GITHUB_WORKSPACE/bin/tools" >> "$GITHUB_PATH"
 
-      - name: Verify the closed evidence with Cosign
+      - name: Check the fixed image attestation with Cosign
         shell: bash
         working-directory: ${{ runner.temp }}/demo-evidence
         run: |
@@ -49,10 +49,10 @@ jobs:
 
           jq '{mediaType:"application/vnd.dev.sigstore.bundle.v0.3+json",
                verificationMaterial:{publicKey:{hint:"collector"}}, dsseEnvelope:.}' \
-            closed.dsse.json > "$RUNNER_TEMP/closed.sigstore.json"
+            verified.dsse.json > "$RUNNER_TEMP/verified.sigstore.json"
           # The demo uses a local public key with no transparency-log entry.
           cosign verify-blob-attestation --key collector.pub.pem --insecure-ignore-tlog \
-            --bundle "$RUNNER_TEMP/closed.sigstore.json" --digestAlg sha256 --digest "${image#sha256:}" \
+            --bundle "$RUNNER_TEMP/verified.sigstore.json" --digestAlg sha256 --digest "${image#sha256:}" \
             --type https://github.com/Yanofnasr/proof-of-remediation/attestations/runtime-observation/v1
 
       - name: Publish evidence for offline replay

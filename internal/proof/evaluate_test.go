@@ -81,7 +81,7 @@ func TestDecisions(t *testing.T) {
 		name, state, reason string
 		mutate              func(*Policy, *Snapshot, map[string][]byte)
 	}{
-		{"complete", "closed", "", nil},
+		{"complete", "verified", "", nil},
 		{"absent deployment", "unknown", "missing deployment", func(p *Policy, _ *Snapshot, _ map[string][]byte) { p.Deployments = append(p.Deployments, "api") }},
 		{"missing replica", "unknown", "observed 1 pods", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.Workloads[0].Desired = 2 }},
 		{"surge", "unknown", "desired replicas", func(_ *Policy, s *Snapshot, _ map[string][]byte) {
@@ -111,7 +111,7 @@ func TestDecisions(t *testing.T) {
 			s.StartedAt = s.ObservedAt.Add(-31 * time.Second)
 			pinned(p, b, inventory("1.0"))
 		}},
-		{"fresh boundary", "closed", "", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.StartedAt = s.ObservedAt.Add(-30 * time.Second) }},
+		{"fresh boundary", "verified", "", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.StartedAt = s.ObservedAt.Add(-30 * time.Second) }},
 		{"future snapshot", "unknown", "future", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.ObservedAt = s.ObservedAt.Add(time.Nanosecond) }},
 		{"inverted interval", "unknown", "inverted", func(_ *Policy, s *Snapshot, _ map[string][]byte) { s.ObservedAt = s.StartedAt.Add(-time.Second) }},
 		{"unsigned artifact mapping", "unknown", "no trusted SBOM", func(p *Policy, _ *Snapshot, _ map[string][]byte) { delete(p.Artifacts, image) }},
@@ -123,7 +123,7 @@ func TestDecisions(t *testing.T) {
 			p.Deployments = append(p.Deployments, "api")
 			pinned(p, b, inventory("1.0"))
 		}},
-		{"out of scope", "closed", "", func(_ *Policy, s *Snapshot, _ map[string][]byte) {
+		{"out of scope", "verified", "", func(_ *Policy, s *Snapshot, _ map[string][]byte) {
 			s.Workloads = append(s.Workloads, Workload{Name: "unrelated", Gaps: []string{"missing"}})
 		}},
 	}
@@ -152,8 +152,8 @@ func TestCycloneDXProfile(t *testing.T) {
 	fixed := library("1.1", installedManifest)
 	affected := library("1.0", installedManifest)
 	for _, tc := range []struct{ name, fields, state string }{
-		{"nested", `"components":[{"type":"framework","name":"wrapper","components":[` + fixed + `]}]`, "closed"},
-		{"metadata child", `"metadata":{"component":{"type":"container","name":"image","components":[` + fixed + `]}}`, "closed"},
+		{"nested", `"components":[{"type":"framework","name":"wrapper","components":[` + fixed + `]}]`, "verified"},
+		{"metadata child", `"metadata":{"component":{"type":"container","name":"image","components":[` + fixed + `]}}`, "verified"},
 		{"no package", `"components":[]`, "unknown"},
 		{"duplicate key", `"components":[` + affected + `],"components":[` + fixed + `]`, "unknown"},
 		{"wrong type", `"components":[` + strings.Replace(fixed, "library", "file", 1) + `]`, "unknown"},
@@ -210,7 +210,7 @@ func TestScopedInventoryEvidence(t *testing.T) {
 		{"installed affected overrides ambiguous fixed", `"components":[` + fixed + "," + with(affected, installed) + "]", "open"},
 		{"installed excluded copy", list(with(excluded, installed)), "open"},
 		{"excluded copy with no location", list(excluded), "unknown"},
-		{"installed fixed occurrence", `"components":[` + with(withScope(fixed, "optional"), installed) + "]", "closed"},
+		{"installed fixed occurrence", `"components":[` + with(withScope(fixed, "optional"), installed) + "]", "verified"},
 		{"occurrence reference only", list(with(excluded, `"evidence":{"occurrences":[{"bom-ref":"installed"}]}`)), "unknown"},
 		{"blank location", list(with(excluded, occurrence(" "))), "unknown"},
 		{"logical location", list(with(excluded, occurrence("com.example.Receipt"))), "unknown"},
@@ -256,9 +256,9 @@ func TestInstallationEvidence(t *testing.T) {
 		for _, tc := range []struct{ name, spec, evidence, fixed, affected string }{
 			{"missing", "1.6", "", "unknown", "unknown"},
 			{"lockfile only", "1.6", `"evidence":{"occurrences":[{"location":"/app/package-lock.json"}]}`, "unknown", "unknown"},
-			{"installed manifest", "1.6", installedManifest, "closed", "open"},
-			{"Syft package path", "1.6", syft, "closed", "open"},
-			{"Syft on 1.4", "1.4", syft, "closed", "open"},
+			{"installed manifest", "1.6", installedManifest, "verified", "open"},
+			{"Syft package path", "1.6", syft, "verified", "open"},
+			{"Syft on 1.4", "1.4", syft, "verified", "open"},
 			{"Syft lockfile only", "1.6", property("syft:location:0:path", "/app/package-lock.json"), "unknown", "unknown"},
 			{"Syft unrelated property", "1.6", property("syft:location:0:layerID", manifest), "unknown", "unknown"},
 			{"Syft malformed index", "1.6", property("syft:location:x:path", manifest), "unknown", "unknown"},
@@ -266,7 +266,7 @@ func TestInstallationEvidence(t *testing.T) {
 			{"Syft example manifest", "1.6", property("syft:location:0:path", "/app/node_modules/receipt-template/examples/package.json"), "unknown", "unknown"},
 			{"Syft traversal", "1.6", property("syft:location:0:path", "/app/../node_modules/receipt-template"), "unknown", "unknown"},
 			{"Syft repeated separator", "1.6", property("syft:location:0:path", ".//node_modules/receipt-template"), "unknown", "unknown"},
-			{"Syft multiple locations", "1.6", `"properties":[{"name":"syft:location:0:path","value":"/app/package-lock.json"},{"name":"syft:location:12:path","value":"./node_modules/receipt-template"}]`, "closed", "open"},
+			{"Syft multiple locations", "1.6", `"properties":[{"name":"syft:location:0:path","value":"/app/package-lock.json"},{"name":"syft:location:12:path","value":"./node_modules/receipt-template"}]`, "verified", "open"},
 		} {
 			t.Run("scope="+scope+"/"+tc.name, func(t *testing.T) {
 				var fields []string

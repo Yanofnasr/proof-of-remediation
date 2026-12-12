@@ -48,6 +48,6 @@ type Result struct {
 	StartedAt   time.Time `json:"startedAt,omitzero"`
 	ObservedAt  time.Time `json:"observedAt,omitzero"`
 	ValidUntil  time.Time `json:"validUntil,omitzero"`
-	State       string    `json:"state"` // open, closed, unknown
+	State       string    `json:"state"` // open, verified, unknown
 	Reasons     []string  `json:"reasons"`
 }

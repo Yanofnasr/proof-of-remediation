@@ -16,7 +16,7 @@ flowchart LR
     T[Verification time] --> V
     V --> R{Decision}
     R --> O[Open with affected replica]
-    R --> X[Closed across declared scope]
+    R --> X[Verified across declared scope]
     R --> U[Unknown with evidence gaps]
 ```
 
@@ -25,7 +25,7 @@ flowchart LR
 | Observation | Result |
 | --- | --- |
 | A fresh, in-scope container runs an image with positive evidence of the affected component version | Open, including when a different replica is missing |
-| Every declared workload and expected regular container is covered by fresh, stable observations and positive fixed-version evidence | Closed |
+| Every declared workload and expected regular container is covered by fresh, stable observations and positive fixed-version evidence | Verified |
 | Scope or coverage cannot establish closure, the snapshot has expired, or an image has no trusted package evidence | Unknown |
 | Signature, envelope or trusted policy is invalid | Verification error |
 
@@ -65,7 +65,7 @@ Mounted volumes, runtime file writes and code loaded into memory fall outside th
 | Sign evidence and verify it offline | Test signature changes, key substitution and authenticated subject agreement |
 | Discover actual running replicas | Test ownership, incomplete status, rollouts and failed inventory reads |
 | Expose collection, independent verification and periodic reconciliation | Exercise CLI inputs, key handling, file creation and error exits |
-| Reproduce the lifecycle in kind | Observe open, closed, reopened and unknown using live changes and recheck a saved closure offline |
+| Reproduce the lifecycle in kind | Observe open, verified, reopened and unknown using live changes and recheck a saved closure offline |
 | Automate verification | Run formatting, vet, race tests and the cluster scenario from a clean checkout |
 
 ## Specifications

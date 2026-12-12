@@ -130,7 +130,7 @@ func Evaluate(p Policy, s Snapshot, readSBOM func(string) ([]byte, error), clock
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return Result{}, err
 	}
-	if result.State != "open" && result.State != "closed" && result.State != "unknown" {
+	if result.State != "open" && result.State != "verified" && result.State != "unknown" {
 		return Result{}, fmt.Errorf("invalid decision policy state %q", result.State)
 	}
 	result.Advisory, result.ClusterUID, result.Namespace = p.Advisory, p.ClusterUID, p.Namespace

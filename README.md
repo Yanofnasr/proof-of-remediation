@@ -9,7 +9,7 @@ Both images contain the actual upstream package. The fixture verifies the regist
 | What changes | Expected result | Why |
 | --- | --- | --- |
 | The fixed image ships while one worker still runs version 19.2.8 | **Open** | The result names the Deployment, Pod, container and affected image digest |
-| The worker moves to 19.2.9 | **Closed** | Fresh observations and pinned SBOMs account for all four replicas |
+| The worker moves to 19.2.9 | **Verified** | Fresh observations and pinned SBOMs account for all four replicas |
 | Kubernetes rolls the worker back | **Open** | The running watcher sees the reintroduced image and publishes new signed evidence |
 | Workload read access is revoked after the worker is patched again | **Unknown** | The collector can establish cluster identity but cannot prove workload coverage |
 
@@ -35,7 +35,7 @@ bin/remediation verify \
   --key demo-output/collector.pub.pem \
   --policy demo-output/policy.json \
   --sboms demo-output/sboms \
-  --bundle demo-output/closed.dsse.json
+  --bundle demo-output/verified.dsse.json
 ```
 
 The JSON result contains the advisory, cluster, namespace, named Deployments, observation interval, freshness deadline, state and reasons. A fresh closure becomes `unknown` when its evidence expires. The signature remains independently checkable. Under the demo policy, freshness lasts 15 minutes from the start of collection.
@@ -44,13 +44,13 @@ To reconstruct the historical closure after the deadline, use the same inputs wi
 
 To replay a CI run, download its `remediation-evidence` artifact from the successful workflow run, extract it into an empty `demo-output/` directory, and build the verifier from that run's commit with `make build`. Use the replay command above for each signed bundle. The bundled public key and policy reproduce the demo's trust choices.
 
-A successfully evaluated `open`, `closed` or `unknown` decision exits zero. Invalid signatures, invalid inputs and operational failures exit nonzero. An automation that requires closure must check both command success and the state. This Bash pipeline enforces closure.
+A successfully evaluated `open`, `verified` or `unknown` decision exits zero. Invalid signatures, invalid inputs and operational failures exit nonzero. An automation that requires closure must check both command success and the state. This Bash pipeline enforces closure.
 
 ```bash
 set -o pipefail
 bin/remediation verify --key demo-output/collector.pub.pem \
   --policy demo-output/policy.json --sboms demo-output/sboms \
-  --bundle demo-output/closed.dsse.json | jq -e '.state == "closed"'
+  --bundle demo-output/verified.dsse.json | jq -e '.state == "verified"'
 ```
 
 ## Collect and reconcile

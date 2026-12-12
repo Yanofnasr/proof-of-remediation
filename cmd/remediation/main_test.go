@@ -107,7 +107,7 @@ func TestOfflineCLI(t *testing.T) {
 			t.Fatal(out.String(), err)
 		}
 	}
-	verify("closed")
+	verify("verified")
 	t.Run("oversized SBOM fails when its workload enters scope", func(t *testing.T) {
 		broader := p
 		broader.Deployments = []string{"worker", "api"}
@@ -167,7 +167,7 @@ func TestOfflineCLI(t *testing.T) {
 		Decision proof.Result `json:"decisionAtObservation"`
 		State    string       `json:"state"`
 	}
-	if err := json.Unmarshal(archived.Bytes(), &report); err != nil || report.State != "" || report.Decision.State != "closed" {
+	if err := json.Unmarshal(archived.Bytes(), &report); err != nil || report.State != "" || report.Decision.State != "verified" {
 		t.Fatal(archived.String(), err)
 	}
 

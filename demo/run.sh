@@ -137,9 +137,9 @@ capture() {
 capture partial open
 ns set image deployment/worker "service=$fixed_image"
 settle worker
-capture closed closed
+capture verified verified
 jq -e '.payload | @base64d | fromjson | .predicate.workloads[] | select(.name == "api") |
-  .desired == 2 and ([.pods[].uid] | unique | length) == 2' "$output/closed.dsse.json" >/dev/null
+  .desired == 2 and ([.pods[].uid] | unique | length) == 2' "$output/verified.dsse.json" >/dev/null
 (
   cd "$output"
   exec "$cli" watch --context "$context" --kubeconfig "$work/reader.kubeconfig" --policy policy.json \
@@ -157,7 +157,7 @@ await_watch() {
   done
   verify "$output/$bundle" "$output/collector.pub.pem" | jq -e --arg s "$state" '.state == $s' >/dev/null
 }
-await_watch closed
+await_watch verified
 ns rollout undo deployment/worker
 settle worker
 capture rollback open
@@ -186,15 +186,15 @@ jq -e --slurpfile policy "$output/policy.json" '.reasons as $actual |
   "$output/visibility.result.json" >/dev/null
 
 # An earlier bundle remains independently verifiable for its observation window.
-verify "$output/closed.dsse.json" "$output/collector.pub.pem" | jq -e '.state == "closed"' >/dev/null
+verify "$output/verified.dsse.json" "$output/collector.pub.pem" | jq -e '.state == "verified"' >/dev/null
 "$cli" keygen --private "$work/other.key" --public "$work/other.pub"
-if verify "$output/closed.dsse.json" "$work/other.pub" >/dev/null 2>&1; then
+if verify "$output/verified.dsse.json" "$work/other.pub" >/dev/null 2>&1; then
   echo "Unexpected acceptance of an untrusted key" >&2; exit 1
 fi
 jq '.payload |= (@base64d | fromjson | .predicate.namespace="edited" | tojson | @base64)' \
-  "$output/closed.dsse.json" >"$work/edited.dsse.json"
+  "$output/verified.dsse.json" >"$work/edited.dsse.json"
 if verify "$work/edited.dsse.json" "$output/collector.pub.pem" >/dev/null 2>&1; then
   echo "Unexpected acceptance of altered observations" >&2; exit 1
 fi
-echo "Verified partial=open, closed=closed, rollback=open, visibility=unknown."
+echo "Verified partial=open, verified=verified, rollback=open, visibility=unknown."
 echo "Offline evidence retained in $output"
