@@ -17,7 +17,7 @@ The collector read the four Pods through a Kubernetes identity with read-only pe
 | A real Deployment rollback restored the worker's old digest under a new Pod UID. | Open again. The watcher recorded the change without being told which decision to expect. |
 | After another patch, workload read permissions were revoked. The collector could still identify the cluster. | Unknown. A signed observation recorded which inventory reads were forbidden. |
 
-The watcher polls independently of the rollout script. It records a signed observation on every successful poll. A poll during the rollout may report an unsettled Deployment before the affected image appears. The test requires a closure before rollback and a subsequent open result backed by a separately verifiable bundle.
+The watcher first verified the patched rollout. Its periodic interval was two minutes. The test allowed one minute for an event-triggered open decision and independently verified the resulting bundle. During a rollout, the watcher may see an unsettled Deployment before it can identify the affected image.
 
 ## What another engineer can verify
 

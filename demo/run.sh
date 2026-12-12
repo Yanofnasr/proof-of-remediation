@@ -144,7 +144,7 @@ jq -e '.payload | @base64d | fromjson | .predicate.workloads[] | select(.name ==
 (
   cd "$output"
   exec "$cli" watch --context "$context" --kubeconfig "$work/reader.kubeconfig" --policy policy.json \
-    --key "$work/collector.key" --sboms sboms --dir watch --interval 1s
+    --key "$work/collector.key" --sboms sboms --dir watch --interval 2m
 ) >"$output/watch.jsonl" &
 watch_pid=$!
 await_watch() {
@@ -164,6 +164,7 @@ settle worker
 capture rollback open
 await_watch open
 stop_watch
+jq -es 'any(.[]; .trigger == "event" and .state == "open")' "$output/watch.jsonl" >/dev/null
 ns set image deployment/worker "service=$fixed_image"
 settle worker
 ns delete rolebinding runtime-reader

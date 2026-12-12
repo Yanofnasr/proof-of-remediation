@@ -64,6 +64,12 @@ Discovery spans multiple API reads. Two inventory passes detect changes visible 
 
 The policy identifies one library by a canonical, unscoped npm package URL and two explicit versions. The reference case uses the 19.2.8 and 19.2.9 releases of react-server-dom-webpack for CVE-2026-126187. Other release lines and additional versions remain unknown under this policy.
 
+### Event-driven reconciliation
+
+After confirming cluster identity, the watcher opens Pod and ReplicaSet streams in the namespace and one name-filtered stream per Deployment. It lists to obtain a resource version and relists after errors or disconnects. The demo limits Deployment reads to three names. Large scopes should account for the per-Deployment streams and namespace-wide event volume.
+
+Subscription, change and disconnect notifications queue at most one pending reconciliation. Each run repeats both inventory passes. The event payload never establishes a verdict. The periodic timer bounds the wait after each run even when watches are denied. A failed cluster identity check produces an unsigned diagnostic, so the signed history alone cannot measure that outage. Restart with the new policy when a revision changes.
+
 ### Package installation evidence
 
 The verifier checks the root component and nested inventory in CycloneDX JSON 1.4 through 1.6. Library type, component name, group, version and versioned PURL must agree. Every matching entry needs its own installation path, whether its scope is required, optional, excluded or omitted. A parent or sibling cannot supply that path.
@@ -94,6 +100,7 @@ Mounted volumes, runtime file writes and code loaded into memory fall outside th
 ## Specifications
 
 - Kubernetes Deployment ownership and reconciliation. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+- Watch continuity and expired versions. [Kubernetes API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes)
 - Platform descriptors. [OCI image index](https://github.com/opencontainers/image-spec/blob/main/image-index.md)
 - Content-addressed image descriptors. [OCI image specification](https://github.com/opencontainers/image-spec/blob/main/descriptor.md)
 - Component inventory format. [CycloneDX specification](https://cyclonedx.org/specification/overview/)

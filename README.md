@@ -70,7 +70,7 @@ bin/remediation watch --kubeconfig reader.kubeconfig --context review \
   --dir observations --interval 30s
 ```
 
-The watcher writes one envelope per successful poll and emits JSON lines with the previous and current decision. A cluster identity failure emits `unknown` without a bundle. Stop with Ctrl+C. A long-running deployment needs its own retention policy for the observation directory. Collection and key generation refuse to overwrite existing files.
+The watcher reconciles immediately, on Kubernetes watch notifications and after each quiet interval. It emits JSON lines with the trigger, previous state, decision and signed bundle path. A cluster identity failure emits `unknown` without a bundle. Stop with Ctrl+C. Set a retention policy for long-running deployments. Collection and key generation refuse to overwrite existing files.
 
 ## Evidence model
 

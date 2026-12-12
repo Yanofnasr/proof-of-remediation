@@ -31,7 +31,7 @@ const usage = `Usage: remediation <command> [flags]
   collect  Sign runtime evidence and the decision for a Kubernetes context
   verify   Authenticate and evaluate a saved observation offline
   replay   Reconstruct a historical decision at the signed observation time
-  watch    Collect periodically and emit decisions as JSON lines
+  watch    Reconcile on Kubernetes changes and at regular intervals
 
 
 Run remediation <command> -h for flags.`
@@ -80,7 +80,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		}
 		fs.StringVar(&sbomDir, "sboms", "", "directory of hash-named CycloneDX documents and OCI indexes")
 		if cmd == "watch" {
-			fs.DurationVar(&interval, "interval", 30*time.Second, "pause between completed observations")
+			fs.DurationVar(&interval, "interval", 30*time.Second, "maximum wait after each reconciliation")
 			fs.StringVar(&directory, "dir", "", "evidence output directory")
 		}
 	}
@@ -165,7 +165,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			return err
 		}
-		return watch(ctx, collect, p, key, sbomDir, directory, interval, out)
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return watch(ctx, collect, p, key, sbomDir, directory, interval, out, cluster.Changes(ctx, client, p))
 	}
 	s, err := collect(ctx)
 	if err != nil {
