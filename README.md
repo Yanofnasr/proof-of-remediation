@@ -14,7 +14,7 @@ Both images contain the actual upstream package. The fixture verifies the regist
 | The worker is patched again | **Verified** | A fresh collection establishes recovery from the regression |
 | Workload read access is revoked | **Unknown** | The collector can establish cluster identity but cannot prove workload coverage |
 
-Read the [case study from a live run](docs/case-study.md) or inspect the [architecture diagram and trust boundaries](docs/architecture.md).
+Read the [original article](https://yanofnasr.medium.com/a-vulnerability-is-not-remediated-until-production-can-prove-it-7de3486ce880), the [case study from a live run](docs/case-study.md) or the [implementation and trust boundaries](docs/architecture.md).
 
 ## Run the demo
 

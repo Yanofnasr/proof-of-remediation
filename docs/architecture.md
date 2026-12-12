@@ -1,6 +1,6 @@
 # A decision a reviewer can reproduce
 
-A fixed image in a registry proves that a release exists. Closing a finding requires evidence about the replicas that actually run. This implementation follows one exact-version advisory across a reviewer-declared set of Kubernetes Deployments. The collector signs observations. The verifier derives a decision from those observations, the reviewer's policy, the reviewer's clock and digest-pinned CycloneDX documents.
+A fixed image in a registry proves that a release exists. Closing a finding requires evidence about the replicas that actually run. This implementation follows one exact-version advisory across a reviewer-declared set of Kubernetes Deployments. The [article's Figure 1](figure-1.mmd) describes the broader architecture. The diagram below shows the implemented trust boundaries.
 
 ```mermaid
 flowchart LR

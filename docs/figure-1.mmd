@@ -1,0 +1,37 @@
+flowchart TB
+  subgraph S["01 · EVIDENCE SOURCES"]
+    direction LR
+    R["Production runtime<br/>Kubernetes inventory<br/>Observed runtime image IDs"]
+    V["Vulnerability intelligence<br/>CVE · affected ranges<br/>Applicability"]
+    A["Software supply chain<br/>OCI artifacts · SBOM<br/>Signed attestations"]
+  end
+  T["Reviewer-defined trust<br/>Scope · policy · trusted issuers"]
+  subgraph C["02 · PROOF OF REMEDIATION CONTROL PLANE"]
+    E["Evidence collection<br/>Inventory · freshness · validation"]
+    I["Artifact identity correlation<br/>Resolve platform manifest digest"]
+    P["Deterministic policy evaluation<br/>Applicability · coverage · trust"]
+    E --> I --> P
+  end
+  R --> E
+  V --> E
+  A --> E
+  T --> P
+  subgraph D["03 · CURRENT SECURITY VERDICT"]
+    O["OPEN<br/>Affected instance"]
+    U["UNKNOWN<br/>Insufficient evidence"]
+    F["VERIFIED<br/>Remediation established"]
+  end
+  P --> O & U & F
+  O & U & F --> B["Signed evidence bundle<br/>Observations · attestations<br/>Decision · policy · expiry"]
+  B --> X["Independent verifier<br/>Validate evidence<br/>Recompute decision"]
+  T -.-> X
+  classDef red fill:#fee2e2,stroke:#dc2626,color:#991b1b
+  classDef amber fill:#fef3c7,stroke:#d97706,color:#92400e
+  classDef green fill:#dcfce7,stroke:#16a34a,color:#166534
+  classDef trust fill:#f3e8ff,stroke:#9333ea,color:#581c87
+  classDef evidence fill:#e0f2fe,stroke:#0284c7,color:#075985
+  class O red
+  class U amber
+  class F green
+  class T trust
+  class B,X evidence
