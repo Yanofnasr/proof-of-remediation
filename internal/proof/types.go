@@ -5,19 +5,31 @@ import "time"
 
 // Policy is supplied independently by the reviewer. Digests use sha256:<hex>.
 type Policy struct {
-	Indexes         []string          `json:"indexes,omitempty"`
-	Advisory        string            `json:"advisory"`
-	ClusterUID      string            `json:"clusterUID"`
-	Namespace       string            `json:"namespace"`
-	Deployments     []string          `json:"deployments"`
-	Package         string            `json:"package"` // Canonical versionless PURL of the unscoped npm library.
-	AffectedVersion string            `json:"affectedVersion"`
-	FixedVersion    string            `json:"fixedVersion"`
-	MaxAgeSeconds   int               `json:"maxAgeSeconds"`
-	Artifacts       map[string]string `json:"artifacts"` // Runtime image digest -> SHA-256 of exact CycloneDX document.
+	PolicyRevision   string            `json:"policyRevision,omitempty"`
+	AdvisoryRevision string            `json:"advisoryRevision,omitempty"`
+	Indexes          []string          `json:"indexes,omitempty"`
+	Advisory         string            `json:"advisory"`
+	ClusterUID       string            `json:"clusterUID"`
+	Namespace        string            `json:"namespace"`
+	Deployments      []string          `json:"deployments"`
+	Package          string            `json:"package"` // Canonical versionless PURL of the unscoped npm library.
+	AffectedVersion  string            `json:"affectedVersion"`
+	FixedVersion     string            `json:"fixedVersion"`
+	MaxAgeSeconds    int               `json:"maxAgeSeconds"`
+	Artifacts        map[string]string `json:"artifacts"` // Runtime image digest -> SHA-256 of exact CycloneDX document.
+}
+
+// Manifest binds the evidence available at observation time to the collector's
+// decision. Verification always uses an independently supplied policy.
+type Manifest struct {
+	Policy      Policy            `json:"policy"`
+	RulesDigest string            `json:"rulesDigest"`
+	Documents   map[string]string `json:"documents"` // expected digest -> observed digest or "missing"
+	Decision    Result            `json:"decision"`
 }
 
 type Snapshot struct {
+	Manifest   *Manifest  `json:"manifest,omitempty"`
 	ClusterUID string     `json:"clusterUID"`
 	Namespace  string     `json:"namespace"`
 	StartedAt  time.Time  `json:"startedAt"`
@@ -43,13 +55,16 @@ type Container struct {
 	Digest   string `json:"digest"`
 }
 type Result struct {
-	Deployments []string  `json:"deployments"`
-	Advisory    string    `json:"advisory"`
-	ClusterUID  string    `json:"clusterUID"`
-	Namespace   string    `json:"namespace"`
-	StartedAt   time.Time `json:"startedAt,omitzero"`
-	ObservedAt  time.Time `json:"observedAt,omitzero"`
-	ValidUntil  time.Time `json:"validUntil,omitzero"`
-	State       string    `json:"state"` // open, verified, unknown
-	Reasons     []string  `json:"reasons"`
+	PolicyRevision   string    `json:"policyRevision,omitempty"`
+	AdvisoryRevision string    `json:"advisoryRevision,omitempty"`
+	PolicyDigest     string    `json:"policyDigest,omitempty"`
+	Deployments      []string  `json:"deployments"`
+	Advisory         string    `json:"advisory"`
+	ClusterUID       string    `json:"clusterUID"`
+	Namespace        string    `json:"namespace"`
+	StartedAt        time.Time `json:"startedAt,omitzero"`
+	ObservedAt       time.Time `json:"observedAt,omitzero"`
+	ValidUntil       time.Time `json:"validUntil,omitzero"`
+	State            string    `json:"state"` // open, verified, unknown
+	Reasons          []string  `json:"reasons"`
 }

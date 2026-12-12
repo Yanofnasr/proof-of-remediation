@@ -11,9 +11,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Yanofnasr/proof-of-remediation/internal/attest"
 	"github.com/Yanofnasr/proof-of-remediation/internal/cluster"
@@ -28,10 +28,11 @@ const maxEnvelopeBytes = 16 << 20
 const usage = `Usage: remediation <command> [flags]
 
   keygen   Generate a local signing key pair
-  collect  Sign one observation from an explicit Kubernetes context
+  collect  Sign runtime evidence and the decision for a Kubernetes context
   verify   Authenticate and evaluate a saved observation offline
   replay   Reconstruct a historical decision at the signed observation time
   watch    Collect periodically and emit decisions as JSON lines
+
 
 Run remediation <command> -h for flags.`
 
@@ -57,6 +58,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	var privatePath, publicPath, keyPath, policyPath, configPath, kubeContext, bundlePath, directory, sbomDir string
 	var interval time.Duration
+	var legacy bool
 	if cmd == "keygen" {
 		fs.StringVar(&privatePath, "private", "", "new private PEM file")
 		fs.StringVar(&publicPath, "public", "", "new public PEM file")
@@ -68,15 +70,15 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 			fs.StringVar(&configPath, "kubeconfig", "", "trusted kubeconfig file")
 			fs.StringVar(&kubeContext, "context", "", "explicit Kubernetes context")
 		case "verify", "replay":
+			fs.BoolVar(&legacy, "legacy", false, "allow only v1 observations without a bound policy or decision")
 			fs.StringVar(&bundlePath, "bundle", "", "signed DSSE envelope")
 		default:
 			return fmt.Errorf("unknown command %q\n%s", cmd, usage)
 		}
 		if cmd == "collect" {
 			fs.StringVar(&bundlePath, "out", "", "new evidence file")
-		} else {
-			fs.StringVar(&sbomDir, "sboms", "", "directory of hash-named CycloneDX JSON files")
 		}
+		fs.StringVar(&sbomDir, "sboms", "", "directory of hash-named CycloneDX documents and OCI indexes")
 		if cmd == "watch" {
 			fs.DurationVar(&interval, "interval", 30*time.Second, "pause between completed observations")
 			fs.StringVar(&directory, "dir", "", "evidence output directory")
@@ -116,27 +118,19 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if legacy {
+		if p.PolicyRevision != "" || p.AdvisoryRevision != "" || len(p.Indexes) != 0 {
+			return errors.New("legacy observations require an unversioned policy without OCI indexes")
+		}
+	} else if err := proof.ValidateRevisions(p); err != nil {
+		return err
+	}
 	key, err := readLimited(keyPath, 16<<10)
 	if err != nil {
 		return err
 	}
 	if cmd == "verify" || cmd == "replay" {
-		data, err := readLimited(bundlePath, maxEnvelopeBytes)
-		if err != nil {
-			return err
-		}
-		s, err := attest.Verify(data, key)
-		if err != nil {
-			return err
-		}
-		var asOf time.Time
-		if cmd == "replay" {
-			if s.ObservedAt.IsZero() || s.ObservedAt.After(time.Now()) {
-				return errors.New("historical replay requires an observation ending in the past")
-			}
-			asOf = s.ObservedAt
-		}
-		result, err := decide(p, s, sbomDir, asOf)
+		result, err := checkBundle(p, key, bundlePath, sbomDir, cmd == "replay", legacy)
 		if err != nil {
 			return err
 		}
@@ -144,7 +138,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 			return json.NewEncoder(out).Encode(struct {
 				AsOf     time.Time    `json:"asOf"`
 				Decision proof.Result `json:"decisionAtObservation"`
-			}{asOf, result})
+			}{result.ObservedAt, result})
 		}
 		return json.NewEncoder(out).Encode(result)
 	}
@@ -177,7 +171,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return signTo(s, key, bundlePath)
+	_, err = record(p, s, key, sbomDir, bundlePath)
+	return err
 }
 
 func loadPolicy(path string) (proof.Policy, error) {
@@ -186,35 +181,14 @@ func loadPolicy(path string) (proof.Policy, error) {
 	if err != nil {
 		return p, err
 	}
+	if !utf8.Valid(data) {
+		return p, errors.New("invalid policy encoding")
+	}
 	problems, err := kjson.UnmarshalStrict(data, &p)
 	if err = errors.Join(append(problems, err)...); err != nil {
 		return p, fmt.Errorf("read policy: %w", err)
 	}
 	return p, proof.ValidatePolicy(p)
-}
-
-func decide(p proof.Policy, s proof.Snapshot, dir string, asOf time.Time) (proof.Result, error) {
-	total := 0
-	readSBOM := func(pin string) ([]byte, error) {
-		name := strings.TrimPrefix(pin, "sha256:") + ".json"
-		data, err := readLimited(filepath.Join(dir, name), 16<<20)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		total += len(data)
-		if total > 128<<20 {
-			return nil, errors.New("SBOM input exceeds 128 MiB")
-		}
-		return data, nil
-	}
-	clock := time.Now
-	if !asOf.IsZero() {
-		clock = func() time.Time { return asOf }
-	}
-	return proof.Evaluate(p, s, readSBOM, clock)
 }
 
 func signTo(s proof.Snapshot, key []byte, path string) error {
@@ -234,12 +208,16 @@ func readLimited(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readFileLimited(f, limit)
+}
+
+func readFileLimited(f *os.File, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
+		return nil, fmt.Errorf("%s exceeds %d bytes", f.Name(), limit)
 	}
 	return data, nil
 }

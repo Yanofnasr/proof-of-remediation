@@ -6,10 +6,14 @@ A fixed image in a registry proves that a release exists. Closing a finding requ
 flowchart LR
     K[Kubernetes API] -->|Deployment, ReplicaSet, Pod status| C[Collector]
     SK[Collector private key] --> C
-    C -->|Signed in-toto observation| E[DSSE envelope]
+    C -->|Signed observation and evidence manifest| E[DSSE envelope]
     N[Integrity-pinned npm release] --> I[Single-platform OCI image]
     I -->|Scan exact artifact| B[CycloneDX document]
-    P[Reviewer policy] -->|Scope, versions, image to SBOM pins| V[Offline verifier]
+    P[Reviewer policy] --> C
+    P -->|Scope, versions, image to SBOM pins| V[Offline verifier]
+    B --> C
+    J[Optional OCI index] --> C
+    J --> V
     PK[Trusted collector public key] --> V
     E --> V
     B --> V
@@ -27,7 +31,7 @@ flowchart LR
 | A fresh, in-scope container runs an image with positive evidence of the affected component version | Open, including when a different replica is missing |
 | Every declared workload and expected regular container is covered by fresh, stable observations and positive fixed-version evidence | Verified |
 | Scope or coverage cannot establish closure, the snapshot has expired, or an image has no trusted package evidence | Unknown |
-| Signature, envelope or trusted policy is invalid | Verification error |
+| Invalid signature, incompatible policy or rules, changed evidence or a decision that fails replay | Verification error |
 
 The policy identifies the cluster by the UID of its `kube-system` namespace. Workload names refer to Deployments inside one namespace. Kubernetes owner UIDs link Deployments, ReplicaSets and Pods. Each observed regular container contributes its own runtime image ID. Desired image tags cannot establish runtime identity. A scaled-to-zero Deployment provides no running replica on which to establish closure.
 
@@ -44,6 +48,17 @@ The verifier checks the index hash before selecting one unqualified Linux AMD64 
 ## Trust boundaries and time
 
 The reviewer chooses the public key and policy independently of the bundle. The collector is trusted to report the API honestly. The release evidence supplier is trusted to scan the correct artifact and inventory the component accurately. A valid signature authenticates the collector's claim. It cannot establish that the node, API, collector, scanner or signing key was uncompromised.
+
+The v2 DSSE envelope signs an in-toto v1 statement. Its subjects are the observed runtime image digests. The predicate contains the workload snapshot and a manifest with the following fields.
+
+| Field | What the verifier checks |
+| --- | --- |
+| `policy` | Full typed policy including both revisions, scope, freshness, artifact pins and indexes. Its digest is SHA-256 over Go JSON serialization of the typed structure. Map order and JSON whitespace are immaterial. List order matters. |
+| `rulesDigest` | SHA-256 of the embedded Rego source. Archive the verifier build as well, since the Go evidence checks also affect the outcome. |
+| `documents` | Each requested document's expected digest and actual SHA-256, or `missing`. External files are read only as needed for eligible observations. |
+| `decision` | Independently recomputed state, policy digest, revisions, observation interval, expiry and reasons. |
+
+Use distinct revision identifiers when the approved policy or advisory assessment changes. The demo hashes the reviewed release mapping in `npm-releases.json` for `advisoryRevision`. It covers the chosen package and versions, without tracking future upstream edits. Changes to documents after signing invalidate reproduction. A gap already present at collection remains reproducible with the same missing inputs. Standalone result JSON, event logs and metrics are derived views. Verify the signed observations to reconstruct them.
 
 Discovery spans multiple API reads. Two inventory passes detect changes visible between reads. They cannot provide an atomic transaction across Kubernetes resource types or prove the current state of a disconnected node. Freshness starts at the beginning of collection. Successful offline verification describes the observation interval. A rollback becomes visible to a reviewer through a newly collected bundle. An old bundle can still be authenticated after it ceases to support a current closure. The separate replay command reconstructs the decision at the signed observation time and labels the result as historical.
 

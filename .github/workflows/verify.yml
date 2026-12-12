@@ -53,7 +53,7 @@ jobs:
           # The demo uses a local public key with no transparency-log entry.
           cosign verify-blob-attestation --key collector.pub.pem --insecure-ignore-tlog \
             --bundle "$RUNNER_TEMP/verified.sigstore.json" --digestAlg sha256 --digest "${image#sha256:}" \
-            --type https://github.com/Yanofnasr/proof-of-remediation/attestations/runtime-observation/v1
+            --type https://github.com/Yanofnasr/proof-of-remediation/attestations/remediation-evidence/v2
 
       - name: Publish evidence for offline replay
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

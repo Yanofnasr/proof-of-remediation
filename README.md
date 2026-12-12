@@ -40,7 +40,9 @@ bin/remediation verify \
 
 The JSON result contains the advisory, cluster, namespace, named Deployments, observation interval, freshness deadline, state and reasons. A fresh closure becomes `unknown` when its evidence expires. The signature remains independently checkable. Under the demo policy, freshness lasts 15 minutes from the start of collection.
 
-To reconstruct the historical closure after the deadline, use the same inputs with `bin/remediation replay` in place of `bin/remediation verify`. The output labels the historical result as `decisionAtObservation` and includes `asOf`. Replay uses the signed end of collection and the supplied policy.
+To reconstruct the historical decision after expiry, replace `verify` with `replay`. The output labels the historical result as `decisionAtObservation` and includes `asOf`. Replay checks the original policy, evidence and rules at the signed end of collection. An older valid bundle cannot tell you whether a newer observation reversed the decision.
+
+**Migration from v1.** The success state changed from `closed` to `verified`. Update automation and pass `--sboms` to `collect`. Older observation-only envelopes require `verify --legacy` or `replay --legacy` with their unversioned policy. These commands apply today's verifier to the old observation. V1 signatures do not bind the original policy or verdict.
 
 To replay a CI run, download its `remediation-evidence` artifact from the successful workflow run, extract it into an empty `demo-output/` directory, and build the verifier from that run's commit with `make build`. Use the replay command above for each signed bundle. The bundled public key and policy reproduce the demo's trust choices.
 
@@ -55,13 +57,13 @@ bin/remediation verify --key demo-output/collector.pub.pem \
 
 ## Collect and reconcile
 
-For another namespace, supply a kubeconfig for a read-only identity and a reviewer-approved policy. Use the generated `demo-output/policy.json` as a working example. Its `artifacts` map keys are runtime image digests and its values are SHA-256 digests of the matching CycloneDX documents. Store each document in `sboms/<64-hex-digits>.json`. The [demo RBAC manifest](demo/access.yaml) lists the API permissions.
+For another namespace, supply a read-only kubeconfig and a reviewer-approved policy. Start from `demo-output/policy.json`. Set `policyRevision` and `advisoryRevision` to stable identifiers for the approved inputs. Map image digests to CycloneDX SHA-256 digests under `artifacts`. Store each document in `sboms/<64-hex-digits>.json`. See [demo RBAC](demo/access.yaml) and [multi-platform OCI indexes](docs/architecture.md#multi-platform-oci-indexes) for the additional permissions needed by indexed images.
 
 ```sh
 bin/remediation keygen --private collector.key --public collector.pub.pem
 
 bin/remediation collect --kubeconfig reader.kubeconfig --context review \
-  --policy policy.json --key collector.key --out observation.dsse.json
+  --policy policy.json --key collector.key --sboms sboms --out observation.dsse.json
 
 bin/remediation watch --kubeconfig reader.kubeconfig --context review \
   --policy policy.json --key collector.key --sboms sboms \

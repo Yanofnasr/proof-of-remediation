@@ -29,13 +29,10 @@ func watch(ctx context.Context, collect observation, p proof.Policy, key []byte,
 		}
 		e := event{Previous: previous, CheckedAt: time.Now().UTC()}
 		if err != nil {
-			e.Result = proof.Result{Advisory: p.Advisory, ClusterUID: p.ClusterUID, Namespace: p.Namespace, Deployments: p.Deployments, State: "unknown", Reasons: []string{err.Error()}}
+			e.Result = proof.Result{PolicyRevision: p.PolicyRevision, AdvisoryRevision: p.AdvisoryRevision, PolicyDigest: proof.PolicyDigest(p), Advisory: p.Advisory, ClusterUID: p.ClusterUID, Namespace: p.Namespace, Deployments: p.Deployments, State: "unknown", Reasons: []string{err.Error()}}
 		} else {
 			e.Bundle = filepath.Join(dir, s.ObservedAt.UTC().Format("20060102T150405.000000000Z")+".dsse.json")
-			if err := signTo(s, key, e.Bundle); err != nil {
-				return err
-			}
-			e.Result, err = decide(p, s, sboms, time.Time{})
+			e.Result, err = record(p, s, key, sboms, e.Bundle)
 			if err != nil {
 				return err
 			}

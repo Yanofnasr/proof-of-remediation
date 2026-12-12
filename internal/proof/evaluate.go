@@ -141,6 +141,7 @@ func Evaluate(p Policy, s Snapshot, readSBOM func(string) ([]byte, error), clock
 		return Result{}, fmt.Errorf("invalid decision policy state %q", result.State)
 	}
 	result.Advisory, result.ClusterUID, result.Namespace = p.Advisory, p.ClusterUID, p.Namespace
+	result.PolicyRevision, result.AdvisoryRevision, result.PolicyDigest = p.PolicyRevision, p.AdvisoryRevision, PolicyDigest(p)
 	result.Deployments = p.Deployments
 	if intervalValid {
 		result.StartedAt = s.StartedAt

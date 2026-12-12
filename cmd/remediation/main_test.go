@@ -95,7 +95,7 @@ func TestOfflineCLI(t *testing.T) {
 	}
 	policy := write("policy.json", policyBytes)
 	bundle := write("bundle.json", data)
-	args := []string{"verify", "--key", write("public", public), "--policy", policy, "--bundle", bundle, "--sboms", dir}
+	args := []string{"verify", "--legacy", "--key", write("public", public), "--policy", policy, "--bundle", bundle, "--sboms", dir}
 	verify := func(want string) {
 		t.Helper()
 		var out bytes.Buffer
@@ -117,7 +117,7 @@ func TestOfflineCLI(t *testing.T) {
 		}
 		both := write("both.json", policy)
 		for _, command := range []string{"verify", "replay"} {
-			args := []string{command, "--policy", both, "--bundle", bundle, "--sboms", dir, "--key", filepath.Join(dir, "public")}
+			args := []string{command, "--legacy", "--policy", both, "--bundle", bundle, "--sboms", dir, "--key", filepath.Join(dir, "public")}
 			if err := run(t.Context(), args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "exceeds") {
 				t.Fatalf("%s should enforce the in-scope SBOM size limit, got %v", command, err)
 			}
@@ -140,7 +140,7 @@ func TestOfflineCLI(t *testing.T) {
 					t.Fatal(err)
 				}
 				var output bytes.Buffer
-				args := []string{"verify", "--policy", both, "--bundle", write("ineligible.json", signed), "--sboms", dir, "--key", filepath.Join(dir, "public")}
+				args := []string{"verify", "--legacy", "--policy", both, "--bundle", write("ineligible.json", signed), "--sboms", dir, "--key", filepath.Join(dir, "public")}
 				if err := run(t.Context(), args, &output, io.Discard); err != nil {
 					t.Fatal(err)
 				}
@@ -217,7 +217,7 @@ func TestWatchReportsLossOfClusterIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := proof.Policy{Advisory: "SYN-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60}
+	p := proof.Policy{PolicyRevision: "rev-1", AdvisoryRevision: "release-1", Advisory: "SYN-1", ClusterUID: "cluster", Namespace: "demo", Deployments: []string{"worker"}, Package: "pkg:npm/example", AffectedVersion: "1.0.0", FixedVersion: "2.0.0", MaxAgeSeconds: 60}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	count := 0

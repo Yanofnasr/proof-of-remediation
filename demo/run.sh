@@ -88,9 +88,10 @@ for role in affected fixed; do
     "example.invalid/remediation/service@${image_digest[$role]}"
 done
 uid=$(k get namespace kube-system -o jsonpath='{.metadata.uid}')
-jq --arg uid "$uid" --arg p "$package" --arg old "${image_digest[affected]}" --arg fixed "${image_digest[fixed]}" \
+release_digest=$(sha256sum "$sources" | cut -d' ' -f1)
+jq --arg revision "sha256:$release_digest" --arg uid "$uid" --arg p "$package" --arg old "${image_digest[affected]}" --arg fixed "${image_digest[fixed]}" \
   --arg oldBom "${sbom_digest[affected]}" --arg fixedBom "${sbom_digest[fixed]}" '{
-    advisory:.advisory, clusterUID:$uid, namespace:"remediation-demo", deployments:["api","scheduler","worker"],
+    policyRevision:"demo-v2", advisoryRevision:$revision, advisory:.advisory, clusterUID:$uid, namespace:"remediation-demo", deployments:["api","scheduler","worker"],
     package:$p, affectedVersion:.releases.affected.version, fixedVersion:.releases.fixed.version, maxAgeSeconds:900,
     artifacts:{($old):$oldBom,($fixed):$fixedBom}
   }' "$sources" >"$output/policy.json"
@@ -127,7 +128,7 @@ verify() {
 capture() {
   local scenario=$1 expected=$2
   "$cli" collect --context "$context" --kubeconfig "$work/reader.kubeconfig" --policy "$output/policy.json" \
-    --key "$work/collector.key" --out "$output/$scenario.dsse.json"
+    --key "$work/collector.key" --sboms "$output/sboms" --out "$output/$scenario.dsse.json"
   verify "$output/$scenario.dsse.json" "$output/collector.pub.pem" | tee "$output/$scenario.result.json"
   jq -e --arg state "$expected" '.state == $state' "$output/$scenario.result.json" >/dev/null
   if [[ $expected == open ]]; then

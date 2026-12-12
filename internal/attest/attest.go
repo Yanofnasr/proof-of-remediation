@@ -20,6 +20,7 @@ import (
 const (
 	payloadType   = "application/vnd.in-toto+json"
 	statementType = "https://in-toto.io/Statement/v1"
+	manifestType  = "https://github.com/Yanofnasr/proof-of-remediation/attestations/remediation-evidence/v2"
 	predicateType = "https://github.com/Yanofnasr/proof-of-remediation/attestations/runtime-observation/v1"
 )
 
@@ -87,7 +88,11 @@ func Sign(snapshot proof.Snapshot, privatePEM []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(statement{Type: statementType, Subjects: images, PredicateType: predicateType, Predicate: &snapshot})
+	kind := predicateType
+	if snapshot.Manifest != nil {
+		kind = manifestType
+	}
+	body, err := json.Marshal(statement{Type: statementType, Subjects: images, PredicateType: kind, Predicate: &snapshot})
 	if err != nil {
 		return nil, err
 	}
@@ -133,8 +138,12 @@ func Verify(data, publicPEM []byte) (proof.Snapshot, error) {
 	if err := decode(payload, &st); err != nil {
 		return zero, fmt.Errorf("read signed statement: %w", err)
 	}
-	if st.Type != statementType || st.PredicateType != predicateType || st.Predicate == nil || st.Subjects == nil {
-		return zero, errors.New("expected a runtime-observation v1 in-toto statement with subjects and a predicate")
+	if st.Type != statementType || st.Predicate == nil || st.Subjects == nil {
+		return zero, errors.New("expected an in-toto statement with subjects and a predicate")
+	}
+	if (st.Predicate.Manifest == nil && st.PredicateType != predicateType) ||
+		(st.Predicate.Manifest != nil && st.PredicateType != manifestType) {
+		return zero, errors.New("evidence predicate does not match its signed type")
 	}
 	images, err := subjects(*st.Predicate)
 	if err != nil {
