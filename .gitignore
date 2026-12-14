@@ -4,3 +4,10 @@
 *.key
 *.kubeconfig
 __pycache__/
+/dist/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
