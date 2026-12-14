@@ -91,3 +91,7 @@ The watcher reconciles immediately, on Kubernetes watch notifications and after 
 - **Coverage.** A known affected replica keeps the finding open despite gaps elsewhere. Missing inventory, unsupported init or ephemeral containers, an unsettled rollout, a scaled-to-zero workload or an unrecognized package version can prevent closure.
 
 The security claim concerns image packages associated with API-reported running containers. Mounted volumes, writable container layers and application memory are outside the measurement. Read the [architecture and trust model](docs/architecture.md) for the decision contract, diagram and acceptance plan.
+
+## Security and releases
+
+Use [private reporting](SECURITY.md) for security issues. The [threat model](THREAT-MODEL.md) describes the trust assumptions and limits of signed evidence. The [release procedure](docs/release.md) explains how to verify the binaries, SBOMs and evidence archive against a reviewed source commit.
