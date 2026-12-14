@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # client-go pulls matching api and apimachinery releases. A standalone
+    # minor bump can remove packages that the previous client still imports.
+    ignore:
+      - dependency-name: "k8s.io/api"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "k8s.io/apimachinery"
+        update-types: ["version-update:semver-minor"]
     groups:
       kubernetes:
         patterns:
