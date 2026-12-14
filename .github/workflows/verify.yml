@@ -2,13 +2,18 @@ name: Verify remediation evidence
 
 on:
   push:
-  pull_request:
+    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.repository == 'Yanofnasr/proof-of-remediation' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    concurrency:
+      group: verify-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -19,11 +24,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Check formatting, static analysis and tests
         run: |
-          shellcheck demo/run.sh scripts/install-tools.sh
+          shellcheck demo/run.sh scripts/*.sh
+          go mod download
+          go mod verify
           make check
+          git diff --exit-code -- go.mod go.sum
 
       - name: Run the rollout, rollback and visibility scenarios
         run: make demo
@@ -59,6 +68,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: remediation-evidence
+          retention-days: 14
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/demo-evidence/collector.pub.pem
